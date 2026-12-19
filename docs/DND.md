@@ -15,7 +15,7 @@ dnd-kit, the layered packages, MIT: `~/projects/dnd-kit` @5fb553a (2026-12-20). 
 | dnd-kit package | TS lines | here |
 |---|---|---|
 | `geometry` | 433 | `src/geometry/` |
-| `collision` | 301 | to port |
+| `collision` | 301 | `src/collision/` |
 | `abstract` (manager, entities, sensors, modifiers, plugins) | 4,011 | to port |
 | `helpers` (`move`, `swap`) | 343 | to port |
 | `state` (Preact signals) | 322 | Neon signals instead |
@@ -27,6 +27,7 @@ The other candidates were read on 2026-12-20. solid-dnd (thisbeyond) is a smalle
 ## Departures
 
 - **`geometry`:** points, rectangles and distances are structs with extensions. dnd-kit's abstract `Shape` has one implementation, `Rectangle`, so only the rectangle is kept. dnd-kit's `Distance` (a number, or an object with x and/or y) is one struct with `radius`, `x` and `y`, each nullable. The results are the same.
+- **`collision`:** a detector takes `CollisionInput`, the fields dnd-kit's detectors read (droppable id and shape, pointer position and direction, the drag shape and transform), instead of the whole drag operation and droppable entity; the manager fills it in. Ids are strings (dnd-kit allows string or number). A collision carries no free-form `data` record; nothing in dnd-kit's own detectors writes one. Since every shape is a Rectangle, dnd-kit's `isRectangle` checks always hold and their other branches are gone. The scores and priorities are dnd-kit's.
 
 ## First consumer
 
