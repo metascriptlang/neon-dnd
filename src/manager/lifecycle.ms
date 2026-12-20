@@ -13,6 +13,9 @@ import {
 import { resolved } from "./renderer";
 import { StatusValue } from "./status";
 import { Draggable, DraggableStatus } from "../entities/draggable";
+import { Droppable } from "../entities/droppable";
+import { Collision, CollisionInput, CollisionPriority, CollisionType } from "../collision/types";
+import { Rectangle } from "../geometry/rectangle";
 import { Point } from "../geometry/point";
 import { idChangesPending } from "../entities/entity";
 import { CleanupFunction, batch, effect, microtask, untracked } from "../state/reactive";
@@ -736,4 +739,55 @@ test "destroying the manager releases a suspended drop that nobody resumes" {
 	holds[0].resume();
 	await settle();
 	assert manager.dragOperation.status.idle;
+}
+
+// dnd-kit abstract/tests/drag-event-order.test.ts; the effect stands in for the Feedback plugin,
+// which sets the drag shape once the status is dragging.
+test "dragstart comes before dragover when one element is both draggable and droppable" {
+	const manager = new DragDropManager();
+	const events: string[] = [];
+	manager.monitor.onBeforeDragStart((event: BeforeDragStartEvent, m: DragDropManager): void => {
+		events.push("beforedragstart");
+	});
+	manager.monitor.onDragStart((event: DragStartEvent, m: DragDropManager): void => {
+		events.push("dragstart");
+	});
+	manager.monitor.onDragOver((event: DragOverEvent, m: DragDropManager): Promise<void> | null => {
+		events.push("dragover");
+		return null;
+	});
+	const draggable = new Draggable({ id: "item", register: false }, manager);
+	draggable.register();
+	const droppable = new Droppable(
+		{
+			id: "item",
+			register: false,
+			collisionDetector: (input: CollisionInput): Collision | null => ({
+				id: input.droppableId,
+				value: 1,
+				type: CollisionType.ShapeIntersection,
+				priority: CollisionPriority.Normal as int32,
+			}),
+		},
+		manager,
+	);
+	const square: Rectangle = { left: 0, top: 0, width: 100, height: 100 };
+	droppable.shape = square;
+	droppable.register();
+	const dispose = effect((): CleanupFunction | null => {
+		const status = manager.dragOperation.status;
+		if (status.initialized && !status.initializing) { manager.dragOperation.shape = square; }
+		return null;
+	});
+	manager.actions.start({ source: draggable, coordinates: { x: 50, y: 50 } });
+	await settle();
+	const started = events.indexOf("dragstart");
+	const over = events.indexOf("dragover");
+	assert started != -1 && over != -1 && started < over, events.join(",");
+	manager.actions.stop();
+	await settle();
+	dispose();
+	draggable.destroy();
+	droppable.destroy();
+	manager.destroy();
 }
