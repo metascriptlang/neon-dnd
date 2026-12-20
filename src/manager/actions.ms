@@ -1,17 +1,17 @@
-// dnd-kit packages/abstract/src/core/manager/actions.ts @5fb553a. A source is named by its id, where
-// dnd-kit also takes the entity.
+// dnd-kit packages/abstract/src/core/manager/actions.ts @5fb553a.
 import { DragDropManager } from "./manager";
 import { finishAction } from "./completion";
 import { DragMoveEvent, DragOverEvent } from "./events";
 import { DragSession } from "./lifecycle";
 import { resolved } from "./renderer";
 import { StatusValue } from "./status";
+import { Draggable } from "../entities/draggable";
 import { Point } from "../geometry/point";
 import { batch, microtask, untracked } from "../state/reactive";
 
 export interface StartArgs {
 	event?: unknown;
-	source?: string;
+	source?: string | Draggable;
 	coordinates: Point;
 }
 
@@ -48,8 +48,10 @@ export class DragActions {
 		return renderer();
 	}
 
-	setDragSource(id: string): void {
-		this.manager.dragOperation.sourceIdentifier = id;
+	setDragSource(source: string | Draggable): void {
+		this.manager.dragOperation.sourceIdentifier = typeof source === "string"
+			? source
+			: source.id;
 	}
 
 	// Resolves to whether a dragover listener prevented the drop.
@@ -150,8 +152,8 @@ export class DragActions {
 			actions.reset();
 			try {
 				batch(() => {
-					const sourceId = args.source;
-					if (sourceId !== null) { this.setDragSource(sourceId!); }
+					const given = args.source;
+					if (given !== null) { this.setDragSource(given!); }
 					// The remount fallback may still name a preselected source.
 					const source = operation.source;
 					if (source === null || source!.id != operation.sourceIdentifier) {
