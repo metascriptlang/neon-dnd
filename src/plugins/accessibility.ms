@@ -195,6 +195,12 @@ export function accessibility(manager: DragDropManager, options: unknown): Plugi
 	return new Accessibility(manager, options);
 }
 
+export function accessibilityOf(manager: DragDropManager): Accessibility {
+	const plugin = manager.registry.plugins.get(accessibility);
+	if (plugin === null) { throw new Error("activator props need the accessibility plugin in the manager's plugins"); }
+	return plugin! as Accessibility;
+}
+
 async function settle(): Promise<void> {
 	for (let i: int32 = 0; i < 40; i += 1) { await Promise.resolve(0); }
 }
@@ -270,7 +276,7 @@ test "an activator is a focusable button described by the instructions" {
 	const manager = new DragDropManager({
 		plugins: [configure<Plugin>(accessibility, new AccessibilityOptions({ instructions: "Hold to move." }))],
 	});
-	const plugin = manager.registry.plugins.get(accessibility)! as Accessibility;
+	const plugin = accessibilityOf(manager);
 	const draggable = new Draggable({ id: "tab", register: false }, manager);
 	const props = plugin.activatorProps(draggable);
 	assert props.accessibilityRole() == "button" && props.accessibilityHint() == "Hold to move.";
