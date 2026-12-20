@@ -3,7 +3,7 @@ import { Entity } from "./entity";
 import { DragDropManager } from "../manager/manager";
 import { Alignment } from "../geometry/rectangle";
 import { ModifierDescriptor } from "../modifiers/modifier";
-import { Plugin, PluginDescriptor, PluginFactory } from "../plugins/plugin";
+import { Plugin, PluginDescriptor, PluginFactory, configure, descriptor } from "../plugins/plugin";
 import { SensorDescriptor } from "../sensors/sensor";
 import { CleanupFunction, Derived, Effect, Reactive, effect } from "../state/reactive";
 
@@ -143,4 +143,179 @@ test "a draggable carries the app's data, and an effect reading it reruns when i
 	draggable.data = new Card("second");
 	assert seen.join(",") == "first,second", seen.join(",");
 	dispose();
+}
+
+class TestOptions {
+	value: string;
+	constructor(value: string) { this.value = value; }
+}
+
+class PluginA extends Plugin {
+	constructor(manager: DragDropManager, options: unknown) {
+		super(manager, options);
+	}
+}
+
+const pluginA: PluginFactory<Plugin> = (manager: DragDropManager, options: unknown): Plugin =>
+	new PluginA(manager, options);
+
+class Instances {
+	count: int32 = 0;
+}
+
+function counted(instances: Instances): PluginFactory<Plugin> {
+	return (manager: DragDropManager, options: unknown): Plugin => {
+		instances.count += 1;
+		return new Plugin(manager, options);
+	};
+}
+
+function valueOf(options: unknown): string {
+	return options === null ? "none" : (options as TestOptions).value;
+}
+
+async function settle(): Promise<void> {
+	for (let i: int32 = 0; i < 40; i += 1) { await Promise.resolve(0); }
+}
+
+test "a registered draggable registers its plugins" {
+	const manager = new DragDropManager({});
+	const draggable = new Draggable(
+		{ id: "d1", plugins: [descriptor<Plugin>(pluginA)], register: false },
+		manager,
+	);
+	draggable.register();
+	assert manager.registry.plugins.get(pluginA) instanceof PluginA;
+	draggable.destroy();
+	manager.destroy();
+}
+
+test "a draggable registers a configured plugin without giving it the draggable's options" {
+	const manager = new DragDropManager({});
+	const draggable = new Draggable(
+		{
+			id: "d1",
+			plugins: [configure<Plugin>(pluginA, new TestOptions("entity-only"))],
+			register: false,
+		},
+		manager,
+	);
+	draggable.register();
+	const shared = manager.registry.plugins.get(pluginA);
+	assert shared instanceof PluginA;
+	assert shared!.options === null;
+	draggable.destroy();
+	manager.destroy();
+}
+
+test "a draggable does not register a plugin the manager already has" {
+	const instances = new Instances();
+	const tracked = counted(instances);
+	const manager = new DragDropManager({ plugins: [descriptor<Plugin>(tracked)] });
+	assert instances.count == 1;
+	const draggable = new Draggable(
+		{ id: "d1", plugins: [descriptor<Plugin>(tracked)], register: false },
+		manager,
+	);
+	draggable.register();
+	assert instances.count == 1;
+	draggable.destroy();
+	manager.destroy();
+}
+
+test "a plugin a draggable registered outlives the draggable destroyed mid-drag" {
+	const manager = new DragDropManager({});
+	const draggable = new Draggable(
+		{ id: "d1", plugins: [descriptor<Plugin>(pluginA)], register: false },
+		manager,
+	);
+	draggable.register();
+	manager.actions.start({ source: draggable, coordinates: { x: 0, y: 0 } });
+	assert manager.registry.plugins.get(pluginA) instanceof PluginA;
+	draggable.destroy();
+	assert manager.registry.plugins.get(pluginA) instanceof PluginA;
+	manager.actions.stop();
+	await settle();
+	manager.destroy();
+}
+
+test "pluginConfig gives the draggable's own options for a configured plugin" {
+	const manager = new DragDropManager({});
+	const draggable = new Draggable(
+		{
+			id: "d1",
+			plugins: [configure<Plugin>(pluginA, new TestOptions("custom"))],
+			register: false,
+		},
+		manager,
+	);
+	assert valueOf(draggable.pluginConfig(pluginA)) == "custom";
+	draggable.destroy();
+	manager.destroy();
+}
+
+test "pluginConfig is null for a plugin the draggable does not list, even one the manager has" {
+	for (const shared of [false, true]) {
+		const manager = new DragDropManager({ plugins: shared ? [descriptor<Plugin>(pluginA)] : [] });
+		const draggable = new Draggable({ id: "d1", register: false }, manager);
+		assert (manager.registry.plugins.get(pluginA) instanceof PluginA) == shared, `${shared}`;
+		assert draggable.pluginConfig(pluginA) === null, `${shared}`;
+		draggable.destroy();
+		manager.destroy();
+	}
+}
+
+test "pluginConfig keeps each draggable's options apart" {
+	const manager = new DragDropManager({});
+	const a = new Draggable(
+		{ id: "a", plugins: [configure<Plugin>(pluginA, new TestOptions("alpha"))], register: false },
+		manager,
+	);
+	const b = new Draggable(
+		{ id: "b", plugins: [configure<Plugin>(pluginA, new TestOptions("beta"))], register: false },
+		manager,
+	);
+	a.register();
+	b.register();
+	assert valueOf(a.pluginConfig(pluginA)) == "alpha";
+	assert valueOf(b.pluginConfig(pluginA)) == "beta";
+	assert manager.registry.plugins.get(pluginA)!.options === null;
+	a.destroy();
+	b.destroy();
+	manager.destroy();
+}
+
+test "pluginConfig gives the draggable's options when the manager configures the plugin otherwise" {
+	const manager = new DragDropManager({
+		plugins: [configure<Plugin>(pluginA, new TestOptions("global"))],
+	});
+	const draggable = new Draggable(
+		{
+			id: "d1",
+			plugins: [configure<Plugin>(pluginA, new TestOptions("entity"))],
+			register: false,
+		},
+		manager,
+	);
+	assert valueOf(draggable.pluginConfig(pluginA)) == "entity";
+	assert valueOf(manager.registry.plugins.get(pluginA)!.options) == "global";
+	draggable.destroy();
+	manager.destroy();
+}
+
+test "pluginConfig follows a reassigned plugin list" {
+	const manager = new DragDropManager({});
+	const draggable = new Draggable(
+		{
+			id: "d1",
+			plugins: [configure<Plugin>(pluginA, new TestOptions("first"))],
+			register: false,
+		},
+		manager,
+	);
+	assert valueOf(draggable.pluginConfig(pluginA)) == "first";
+	draggable.plugins = [configure<Plugin>(pluginA, new TestOptions("second"))];
+	assert valueOf(draggable.pluginConfig(pluginA)) == "second";
+	draggable.destroy();
+	manager.destroy();
 }
