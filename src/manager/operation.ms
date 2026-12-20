@@ -1,6 +1,6 @@
 // dnd-kit packages/abstract/src/core/manager/operation.ts @5fb553a.
 import { DragDropManager } from "./manager";
-import { Status, StatusValue } from "./status";
+import { Status, StatusSnapshot, StatusValue } from "./status";
 import { Draggable } from "../entities/draggable";
 import { Droppable } from "../entities/droppable";
 import { Direction } from "../collision/types";
@@ -33,7 +33,7 @@ export struct DragOperationSnapshot {
 	transform: Point;
 	shape: ShapeHistory | null;
 	position: PositionSnapshot;
-	status: StatusValue;
+	status: StatusSnapshot;
 	canceled: boolean;
 }
 
@@ -169,7 +169,7 @@ export class DragOperation {
 					direction: position.direction,
 					velocity: position.velocity,
 				},
-				status: this.status.current,
+				status: this.status.snapshot(),
 				canceled: this.canceled,
 			};
 		});

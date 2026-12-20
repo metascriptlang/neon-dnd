@@ -9,6 +9,29 @@ export enum StatusValue {
 	Dropped,
 }
 
+// The flags of a status at one moment, as an event's operation carries them.
+export struct StatusSnapshot {
+	current: StatusValue;
+	idle: boolean;
+	initializationPending: boolean;
+	initializing: boolean;
+	initialized: boolean;
+	dragging: boolean;
+	dropped: boolean;
+}
+
+export function snapshot(this typeof StatusSnapshot, value: StatusValue): StatusSnapshot {
+	return {
+		current: value,
+		idle: value == StatusValue.Idle,
+		initializationPending: value == StatusValue.InitializationPending,
+		initializing: value == StatusValue.Initializing,
+		initialized: value != StatusValue.Idle && value != StatusValue.InitializationPending,
+		dragging: value == StatusValue.Dragging,
+		dropped: value == StatusValue.Dropped,
+	};
+}
+
 export class Status {
 	private cell: Reactive<StatusValue> = new Reactive<StatusValue>(StatusValue.Idle);
 	private currentValue: Derived<StatusValue>;
@@ -65,6 +88,10 @@ export class Status {
 	set(value: StatusValue): void {
 		this.cell.value = value;
 	}
+
+	snapshot(): StatusSnapshot {
+		return StatusSnapshot.snapshot(this.current);
+	}
 }
 
 // dnd-kit's status getters are @derived: an effect that reads one reruns only
@@ -84,4 +111,13 @@ test "an effect reading idle does not rerun when the drag moves past initializin
 	status.set(StatusValue.Idle);
 	assert runs == 3;
 	dispose();
+}
+
+test "a status snapshot keeps the flags of the moment it was taken" {
+	const status = new Status();
+	status.set(StatusValue.Dragging);
+	const taken = status.snapshot();
+	status.set(StatusValue.Dropped);
+	assert taken.dragging && taken.initialized && !taken.idle && taken.current == StatusValue.Dragging;
+	assert status.snapshot().dropped && !status.snapshot().dragging;
 }

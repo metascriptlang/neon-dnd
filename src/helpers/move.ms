@@ -6,7 +6,7 @@ import { Draggable } from "../entities/draggable";
 import { Droppable } from "../entities/droppable";
 import { DragEndEvent, DragOverEvent, Suspension } from "../manager/events";
 import { DragOperationSnapshot } from "../manager/operation";
-import { StatusValue } from "../manager/status";
+import { StatusSnapshot, StatusValue, snapshot } from "../manager/status";
 import { Sortable, SortableDraggable } from "../sortable/sortable";
 import { DragDropManager } from "../manager/manager";
 import { Point } from "../geometry/point";
@@ -295,7 +295,7 @@ function snapshot(source: Draggable | null, target: Droppable | null, canceled: 
 			current: { x: 0, y: 0 }, initial: { x: 0, y: 0 }, previous: null,
 			delta: { x: 0, y: 0 }, direction: null, velocity: { x: 0, y: 0 },
 		},
-		status: StatusValue.Dragging, canceled,
+		status: StatusSnapshot.snapshot(StatusValue.Dragging), canceled,
 	};
 }
 
