@@ -489,11 +489,13 @@ test "with an overlay the source stays in place and the shape animates to it aft
 	manager.actions.stop({});
 	await settle();
 	const lefts: float64[] = [];
-	for (let i: int32 = 0; i < 20; i += 1) {
-		frames.step(1);
+	const stopRecording = effect((): CleanupFunction | null => {
 		const shape = manager.dragOperation.shape;
 		if (shape !== null) { lefts.push(shape!.current.left); }
-	}
+		return null;
+	});
+	frames.step(20);
+	stopRecording();
 	assert lefts.length > 2 && lefts[2] < 200 && lefts[2] > 100;
 	assert lefts[lefts.length - 1] == 100;
 	await settle();
