@@ -22,6 +22,18 @@ import { Sensor } from "../sensors/sensor";
 
 export const DragDropContext: Context<DragDropManager | null> = createContext<DragDropManager | null>(null);
 
+const OverlayContext: Context<boolean> = createContext<boolean>(false);
+
+// dnd-kit's DragOverlay gives its children a manager whose registry ignores registration, so a hook
+// drawn in the overlay registers no second entity under the source's id.
+export function inOverlay(children: NeonNode): NeonNode {
+	return OverlayContext.provider({ value: accessor<boolean>((): boolean => true), children });
+}
+
+export function insideOverlay(): boolean {
+	return useContext<boolean>(OverlayContext);
+}
+
 export function useDragDropManager(): DragDropManager | null {
 	return useContext<DragDropManager | null>(DragDropContext);
 }

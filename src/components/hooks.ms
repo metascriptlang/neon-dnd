@@ -13,7 +13,7 @@ import { For } from "../../../neon/src/macros/ui/flow";
 import { MockNode, fireEvent, fireTouch, mockHost, mockNode, render } from "../../../neon/src/render/host";
 import { Host, HostNode, MeasureError, MeasureRect, NeonNode } from "../../../neon/src/render/hostTypes";
 import { Style } from "../../../neon/src/render/style";
-import { DragDropProvider, requireManager } from "./provider";
+import { DragDropProvider, insideOverlay, requireManager } from "./provider";
 import { DragOverlay } from "./dragOverlay";
 import { move } from "../helpers/move";
 import { DragEndEvent, DragOverEvent, DragStartEvent } from "../manager/events";
@@ -35,6 +35,7 @@ import { CleanupFunction, effect } from "../state/reactive";
 
 // dnd-kit's useInstance: the entity is registered while the component is.
 function registered(register: () => CleanupFunction): void {
+	if (insideOverlay()) { return; }
 	const unregister = register();
 	onCleanup(() => { unregister(); });
 }
@@ -443,6 +444,43 @@ test "a tab dragged by its handle onto a pane drops on the pane" {
 	frames.step(1);
 	await settle();
 	assert log.join(",") == "tab on pane", log.join(",");
+	setFrameDriver(null);
+}
+
+function TrackedTab(props: { id: string; seen: Draggable[] }): NeonNode {
+	const tab = useDraggable({ id: props.id });
+	props.seen.push(tab.draggable);
+	return element(<View {...tab.element.handlers}><Text>{props.id}</Text></View>);
+}
+
+test "a hook drawn in the DragOverlay registers no second entity" {
+	const frames = useManualFrames();
+	const root = mockNode("root");
+	const host = stripHost();
+	const seen: Draggable[] = [];
+	const managers: DragDropManager[] = [];
+	createRoot((): void => {
+		render(element(
+			<DragDropProvider onDragStart={(event: DragStartEvent, m: DragDropManager): void => { managers.push(m); }}>
+				<View accessibilityLabel="strip"><TrackedTab id="tab" seen={seen} /></View>
+				<DragOverlay>{(source: Draggable): NeonNode => element(<TrackedTab id={source.id} seen={seen} />)}</DragOverlay>
+			</DragDropProvider>
+		), host, root as unknown as HostNode);
+	});
+	const text = root.children[0].children[0].children[0];
+	fireTouch(text, "onTouchStart", 10, 10, 1);
+	fireTouch(text, "onTouchMove", 30, 10, 2);
+	await settle();
+	frames.step(1);
+	await settle();
+	fireTouch(text, "onTouchMove", 150, 10, 3);
+	await settle();
+	frames.step(1);
+	await settle();
+	assert seen.length == 2, `${seen.length} draggables drawn`;
+	assert managers[0].registry.draggables.get("tab") === seen[0], "the tab's own draggable stays registered";
+	fireTouch(text, "onTouchEnd", 150, 10, 4);
+	await settle();
 	setFrameDriver(null);
 }
 
