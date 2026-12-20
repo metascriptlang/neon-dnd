@@ -167,6 +167,30 @@ export class DragDropMonitor {
 		return this.dragEnd.add(listener);
 	}
 
+	offCollision(listener: Listener<CollisionEvent>): void {
+		this.collision.remove(listener);
+	}
+
+	offBeforeDragStart(listener: Listener<BeforeDragStartEvent>): void {
+		this.beforeDragStart.remove(listener);
+	}
+
+	offDragStart(listener: Listener<DragStartEvent>): void {
+		this.dragStart.remove(listener);
+	}
+
+	offDragMove(listener: WorkListener<DragMoveEvent>): void {
+		this.dragMove.remove(listener);
+	}
+
+	offDragOver(listener: WorkListener<DragOverEvent>): void {
+		this.dragOver.remove(listener);
+	}
+
+	offDragEnd(listener: Listener<DragEndEvent>): void {
+		this.dragEnd.remove(listener);
+	}
+
 	// A listener can tear down the manager or start a replacement drag; the
 	// rest of the listeners then stop. dragend runs after abort, so an abort
 	// alone does not stop it.
@@ -235,4 +259,16 @@ export class DragDropMonitor {
 			(listener: Listener<DragEndEvent>): void => { listener(event, this.manager); },
 		);
 	}
+}
+
+test "a listener removed by its off method hears no more events" {
+	const manager = new DragDropManager();
+	const heard: string[] = [];
+	const listener = (event: CollisionEvent, m: DragDropManager): void => { heard.push("collision"); };
+	manager.monitor.onCollision(listener);
+	manager.monitor.dispatchCollision(new CollisionEvent([]));
+	manager.monitor.offCollision(listener);
+	manager.monitor.dispatchCollision(new CollisionEvent([]));
+	assert heard.length == 1;
+	manager.destroy();
 }
