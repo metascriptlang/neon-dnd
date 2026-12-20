@@ -19,6 +19,7 @@ export class Position {
 			initial,
 			(a: Point, b: Point): boolean => a.equals(b),
 		);
+		this.reset(initial);
 	}
 
 	get current(): Point {
