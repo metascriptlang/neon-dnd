@@ -29,16 +29,20 @@ The other candidates were read on 2026-12-20. solid-dnd (thisbeyond) is a smalle
 - **`geometry`:** points, rectangles and distances are structs with extensions. dnd-kit's abstract `Shape` has one implementation, `Rectangle`, so only the rectangle is kept. dnd-kit's `Distance` (a number, or an object with x and/or y) is one struct with `radius`, `x` and `y`, each nullable. The results are the same.
 - **`collision`:** a detector takes `CollisionInput`, the fields dnd-kit's detectors read (droppable id and shape, pointer position and direction, the drag shape and transform), instead of the whole drag operation and droppable entity; the manager fills it in. Ids are strings (dnd-kit allows string or number). A collision carries no free-form `data` record; nothing in dnd-kit's own detectors writes one. Since every shape is a Rectangle, dnd-kit's `isRectangle` checks always hold and their other branches are gone. The scores and priorities are dnd-kit's.
 
+- **`abstract`:** events are one class each with their own `on…` and `dispatch…` on the monitor, instead of one map keyed by name; a dragmove or dragover listener returns its asynchronous work or null. `activatorEvent` and `nativeEvent` are `unknown`, cast by the sensor that made them. Manager options take lists, not dnd-kit's `(defaults) => list` form. A snap size is always `x` and `y`. The `state` that dnd-kit keeps in WeakMaps keyed by manager (`actionState`, `collisionState`) is a field of the manager. dnd-kit's tests that pin the lifecycle are ported beside the code (`src/manager/lifecycle.ms`).
+- **Known red:** on C, every module that imports `src/manager/manager.ms` stops with a compiler error (`unresolved type (kind=48)`: an empty `[]` assigned through a setter, card `~/metascript/.inbox/compiler/2026-12-20-an-empty-array-assigned-through-a-setter-reaches-codegen-unresolved.md`); on JS they pass. `sh tests/run.sh` exits 1 until that card is delivered.
+
 ## How `abstract` maps onto MetaScript and Neon
 
 dnd-kit's core is TypeScript classes whose fields are reactive through `@reactive` decorators over Preact signals, with plugins, sensors and modifiers passed as constructors. The port keeps every behaviour and changes only the spelling:
 
 | dnd-kit | here | why |
 |---|---|---|
-| `@reactive accessor x` | a private `createSignal` pair and a `get x` / `set x` | Neon signals are the reactive layer the person allowed; reads stay tracked |
-| `computed`, `effect`, `effects`, `untracked`, `batch` | Neon `createMemo`, `createEffect`, `untrack`, and a batch that writes before one `flush()` | the same reactive contract |
+| `@reactive accessor x` | a private `Reactive<T>` cell (`src/state/reactive.ms`, over a Neon `Signal`) and a `get x` / `set x` | Neon signals are the reactive layer the person allowed; a read serves the latest write and a write outside a batch flushes, as Preact does |
+| `@derived` / `computed` | `Derived<T>` for a value compared by identity (status flags, `source`, `target`, `isDragSource`, `direction`); a plain getter for one that builds a fresh object (`shape`, `transform`, `delta`) | an effect reading a derived value reruns only when it changes, as with Preact; Neon `createMemo` serves the committed value inside a batch, where dnd-kit reads a source it has just set |
+| `effect`, `effects`, `untracked`, `batch` | `effect` over Neon `createEffect` in its own root, `untrack`, and a batch that writes before one `flush()` | the same reactive contract |
 | `queueMicrotask(fn)` | `Promise.resolve(0).then(fn)` | Neon's own runtime does this (`neon/src/core/runtime.ms:1140`) while `queueMicrotask` is parked on a compiler card |
-| `new plugin(manager, options)` from a constructor or `Plugin.configure(options)` descriptor | a factory `(manager) => T`; `configure` returns a factory with the options bound | a constructor is not a value to pass in MetaScript; a factory has the same effect |
+| `new plugin(manager, options)` from a constructor or `Plugin.configure(options)` descriptor | a factory `(manager, options) => T`; `configure(factory, options)` returns a `PluginDescriptor`; options are a class instance the plugin casts back | a constructor is not a value to pass in MetaScript; the factory's identity is what the constructor's was |
 | `abstract class Sensor`, `Plugin`, `Modifier` | a base class whose unimplemented method throws an error naming the class | fail loud instead of a silent default |
 | `Data = Record<string, any>` on entities | left out until a consumer needs it; `type` and `accept` stay | no `any` bag; the first consumer, Alloium's tabs, keys by id |
 | `UniqueIdentifier = string \| number` | `string` | one key type |
