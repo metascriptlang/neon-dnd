@@ -15,10 +15,11 @@ import { Host, HostNode, MeasureError, MeasureRect, NeonNode } from "../../../ne
 import { DragDropProvider, requireManager } from "./provider";
 import { DragOverlay } from "./dragOverlay";
 import { move } from "../helpers/move";
-import { DragEndEvent, DragOverEvent } from "../manager/events";
+import { DragEndEvent, DragOverEvent, DragStartEvent } from "../manager/events";
 import { ViewDraggable } from "../view/draggable";
 import { ViewDroppable } from "../view/droppable";
 import { DragElement } from "../view/element";
+import { feedbackPlugin } from "../view/feedback";
 import { Sortable } from "../sortable/sortable";
 import { Draggable } from "../entities/draggable";
 import { Accept, Droppable } from "../entities/droppable";
@@ -280,6 +281,7 @@ class Strip {
 	readonly host: Host = stripHost();
 	readonly frames: ManualFrames = useManualFrames();
 	private time: number = 0;
+	manager: DragDropManager | null = null;
 
 	constructor(items: string[]) {
 		const [read, write] = createSignal<string[]>(items);
@@ -289,6 +291,7 @@ class Strip {
 			render(element(
 				<DragDropProvider
 					onDragOver={(event: DragOverEvent, m: DragDropManager): void => { this.setItems(move<string>(this.items(), event, same)); }}
+					onDragStart={(event: DragStartEvent, m: DragDropManager): void => { this.manager = m; }}
 					onDragEnd={(event: DragEndEvent, m: DragDropManager): void => { this.log.push(`end ${event.operation.source!.id} ${event.canceled}`); }}>
 					<View accessibilityLabel="strip">
 						<For each={this.items()}>{(id: string, i: Accessor<number>): NeonNode => element(<Tab id={id} index={i() as int32} />)}</For>
@@ -332,9 +335,14 @@ class Strip {
 		const style = shown.style!;
 		return `${shown.children[0].children[0].text}@${style.left}`;
 	}
+
+	overlayLeft(): float64 {
+		const layer = (this.host.overlayRoot!(this.root as unknown as HostNode)) as unknown as MockNode;
+		return layer.children.length == 0 ? -1 : layer.children[0].style!.left as float64;
+	}
 }
 
-test "a tab dragged over its neighbour takes its place, and the drop keeps the order" {
+test "a tab dragged over its neighbour takes its place, and the overlay drops into it" {
 	const strip = new Strip(["a", "b", "c"]);
 	strip.touch("a", "onTouchStart", 10);
 	strip.touch("a", "onTouchMove", 30);
@@ -343,6 +351,7 @@ test "a tab dragged over its neighbour takes its place, and the drop keeps the o
 	await strip.frame();
 	assert strip.order() == "bac", strip.order();
 	assert strip.overlay() == "a@140", strip.overlay();
+	assert feedbackPlugin(strip.manager!).translate === null, "with a DragOverlay the source stays in place";
 	strip.laidOut();
 	strip.touch("a", "onTouchMove", 160);
 	await strip.frame();
@@ -351,6 +360,12 @@ test "a tab dragged over its neighbour takes its place, and the drop keeps the o
 	await strip.frame();
 	assert strip.log.join(",") == "end a false", strip.log.join(",");
 	assert strip.order() == "bac";
+	const lefts: float64[] = [];
+	for (let i: int32 = 0; i < 30 && strip.overlayLeft() >= 0; i += 1) {
+		lefts.push(strip.overlayLeft());
+		await strip.frame();
+	}
+	assert lefts[0] == 150 && lefts.length > 3 && lefts[lefts.length - 1] < 110, lefts.join(",");
 	assert strip.overlay() == "none", strip.overlay();
 	setFrameDriver(null);
 }
