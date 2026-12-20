@@ -37,11 +37,23 @@ export class AutoScroller extends Plugin {
 		// keyboard sensor does not import this plugin.
 		this.registerEffect((): CleanupFunction | null => {
 			const operation = manager.dragOperation;
-			if (operation.status.idle || !(operation.activatorEvent instanceof KeyboardInput) || this.isDisabled()) {
+			const controller = operation.controller;
+			if (
+				operation.status.idle || controller === null || controller!.signal.aborted ||
+				!(operation.activatorEvent instanceof KeyboardInput) || this.isDisabled()
+			) {
 				return null;
 			}
 			this.disable();
-			return () => { this.enable(); };
+			let held = true;
+			const release = (): void => {
+				if (!held) { return; }
+				held = false;
+				controller!.signal.removeEventListener("abort", release);
+				this.enable();
+			};
+			controller!.signal.addEventListener("abort", release);
+			return release;
 		});
 		this.registerEffect((): CleanupFunction | null => {
 			if (this.disabled) { return null; }
