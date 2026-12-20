@@ -6,6 +6,7 @@ import { ManualFrames, setFrameDriver, useManualFrames } from "../../../neon/src
 import { DelayConstraint, DistanceConstraint } from "./pointerConstraints";
 import { DragElement, POINTER_CANCEL, POINTER_DOWN, POINTER_MOVE, POINTER_UP, PointerInput } from "./element";
 import { ViewDraggable } from "./draggable";
+import { KEY_DOWN, KeyboardInput } from "./keys";
 import { scheduler } from "./scheduler";
 import { Draggable } from "../entities/draggable";
 import { Distance } from "../geometry/distance";
@@ -18,17 +19,21 @@ import { Sensor } from "../sensors/sensor";
 import { CleanupFunction, effect } from "../state/reactive";
 
 export type ActivationConstraints = (event: NeonEvent, source: ViewDraggable) => ActivationConstraint[] | null;
+export type ActivatorElements = (source: ViewDraggable) => (DragElement | null)[];
 
 export class PointerSensorOptions {
 	activationConstraints: ActivationConstraints | null;
 	preventActivation: ((event: NeonEvent, source: ViewDraggable) => boolean) | null;
+	activatorElements: ActivatorElements | null;
 
 	constructor(
 		activationConstraints: ActivationConstraints | null = null,
 		preventActivation: ((event: NeonEvent, source: ViewDraggable) => boolean) | null = null,
+		activatorElements: ActivatorElements | null = null,
 	) {
 		this.activationConstraints = activationConstraints;
 		this.preventActivation = preventActivation;
+		this.activatorElements = activatorElements;
 	}
 }
 
@@ -83,11 +88,20 @@ export class PointerSensor extends Sensor {
 		const draggable = source as ViewDraggable;
 		const settings = this.settings(options);
 		return effect((): CleanupFunction | null => {
-			const target: DragElement | null = draggable.handle ?? draggable.element;
-			if (target === null) { return null; }
-			return target!.listen(POINTER_DOWN, (event: NeonEvent): void => {
-				this.handlePointerDown(event, draggable, target!, settings);
-			});
+			const activators = settings === null ? null : settings!.activatorElements;
+			const targets: (DragElement | null)[] = activators === null
+				? [draggable.handle ?? draggable.element]
+				: activators!(draggable);
+			const unbinds: CleanupFunction[] = [];
+			for (const target of targets) {
+				if (target === null) { continue; }
+				unbinds.push(target!.listen(POINTER_DOWN, (event: NeonEvent): void => {
+					this.handlePointerDown(event, draggable, target!, settings);
+				}));
+			}
+			return () => {
+				for (const unbind of unbinds) { unbind(); }
+			};
 		});
 	}
 
@@ -117,7 +131,7 @@ export class PointerSensor extends Sensor {
 			this.handleStart(source, target, (input as PointerInput).event);
 		});
 		controller.signal.addEventListener("abort", () => {
-			if (this.controller === controller) { this.handleCancel(event); }
+			if (this.controller === controller) { this.handleCancel(new PointerInput(event)); }
 		});
 		this.controller = controller;
 		const unbinds = [
@@ -128,7 +142,7 @@ export class PointerSensor extends Sensor {
 				if (this.controller === controller) { this.handlePointerUp(up); }
 			}),
 			target.listen(POINTER_CANCEL, (cancel: NeonEvent): void => {
-				if (this.controller === controller) { this.handleCancel(cancel); }
+				if (this.controller === controller) { this.handleCancel(new PointerInput(cancel)); }
 			}),
 		];
 		this.pending.push(() => {
@@ -208,16 +222,19 @@ export class PointerSensor extends Sensor {
 			throw error;
 		}
 		this.pending.push(target.capture());
+		this.pending.push(target.listen(KEY_DOWN, (key: NeonEvent): void => {
+			if (key.key == "Escape") { this.handleCancel(new KeyboardInput(key)); }
+		}));
 		// Moves that arrived while the drag initialized apply once it starts.
 		this.pending.push(manager.monitor.onDragStart((started: DragStartEvent, m: DragDropManager): void => {
 			if (this.latest.event !== null) { scheduler.schedule(this.handleMove); }
 		}));
 	}
 
-	private handleCancel(event: NeonEvent): void {
+	private handleCancel(event: unknown): void {
 		const drag = this.drag;
 		if (drag !== null && drag === this.manager.dragOperation.controller) {
-			this.manager.actions.stop({ event: new PointerInput(event), canceled: true });
+			this.manager.actions.stop({ event, canceled: true });
 		}
 		this.cleanup();
 	}
@@ -283,12 +300,12 @@ class Setup {
 	readonly unbind: CleanupFunction;
 	moves: int32 = 0;
 
-	constructor(constraints: ActivationConstraints) {
+	constructor(constraints: ActivationConstraints, activators: ActivatorElements | null = null) {
 		const rendering = this.rendering;
 		this.manager = new DragDropManager({ renderer: (): Promise<void> => rendering.promise });
 		this.draggable = new ViewDraggable({ id: "draggable", register: false }, this.manager, this.element);
 		this.draggable.register();
-		const sensor = new PointerSensor(this.manager, new PointerSensorOptions(constraints));
+		const sensor = new PointerSensor(this.manager, new PointerSensorOptions(constraints, null, activators));
 		this.unbind = sensor.bind(this.draggable, null);
 		this.manager.monitor.onDragMove((event: DragMoveEvent, m: DragDropManager): Promise<void> | null => {
 			this.moves += 1;
@@ -409,6 +426,50 @@ test "a press with a secondary button starts no drag" {
 	const down = pointer(POINTER_DOWN, 0, 0);
 	down.button = 2;
 	s.element.handlers.onTouchStart(down);
+	assert s.manager.dragOperation.status.idle;
+	s.done();
+}
+
+function key(name: string): NeonEvent {
+	const event = neonEvent(KEY_DOWN);
+	event.key = name;
+	return event;
+}
+
+test "Escape cancels a pointer drag and frees the element" {
+	const s = new Setup(immediately);
+	s.down(0, 0);
+	s.rendering.resolve();
+	await s.flush();
+	const ends: boolean[] = [];
+	s.manager.monitor.onDragEnd((event: DragEndEvent, m: DragDropManager): void => {
+		ends.push(event.canceled);
+		assert event.nativeEvent instanceof KeyboardInput;
+	});
+	s.element.dispatch(KEY_DOWN, key("Enter"));
+	assert ends.length == 0;
+	s.element.dispatch(KEY_DOWN, key("Escape"));
+	await s.flush();
+	assert ends.length == 1 && ends[0];
+	assert s.manager.dragOperation.status.idle && !s.element.captured;
+	s.move(9, 9);
+	s.element.dispatch(KEY_DOWN, key("Escape"));
+	assert ends.length == 1 && s.moves == 0;
+	s.done();
+}
+
+test "activator elements take the press in place of the element" {
+	const activator = new DragElement();
+	const s = new Setup(immediately, (source: ViewDraggable): (DragElement | null)[] => [null, activator]);
+	s.down(0, 0);
+	assert s.manager.dragOperation.status.idle;
+	activator.handlers.onTouchStart(pointer(POINTER_DOWN, 0, 0));
+	assert s.manager.dragOperation.status.initializing;
+	s.rendering.resolve();
+	await s.flush();
+	assert activator.captured && !s.element.captured;
+	activator.handlers.onTouchEnd(pointer(POINTER_UP, 0, 0));
+	await s.flush();
 	assert s.manager.dragOperation.status.idle;
 	s.done();
 }
