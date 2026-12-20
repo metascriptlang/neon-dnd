@@ -1,13 +1,12 @@
 // dnd-kit packages/helpers/src/move.ts @5fb553a. An item is found by the id `idOf` reads from it,
 // where dnd-kit accepts an id or an object with an `id` field; a list of ids needs no `idOf`. dnd-kit's
 // grouped record is a Map from group id to its items. dnd-kit finds a sortable source by duck typing;
-// here it is a SortableDraggable.
-import { Draggable } from "../entities/draggable";
+// here a draggable reports its indices through `sortableIndices()`.
+import { Draggable, SortableIndices } from "../entities/draggable";
 import { Droppable } from "../entities/droppable";
 import { DragEndEvent, DragOverEvent, Suspension } from "../manager/events";
 import { DragOperationSnapshot } from "../manager/operation";
 import { StatusSnapshot, StatusValue, snapshot } from "../manager/status";
-import { Sortable, SortableDraggable } from "../sortable/sortable";
 import { DragDropManager } from "../manager/manager";
 import { Point } from "../geometry/point";
 import { Rectangle, center } from "../geometry/rectangle";
@@ -43,10 +42,6 @@ function indexOf<T>(items: T[], idOf: IdOf<T>, id: string): int32 {
 	return -1;
 }
 
-function sortableOf(source: Draggable): SortableDraggable | null {
-	return source instanceof SortableDraggable ? source as SortableDraggable : null;
-}
-
 function mutate<T>(
 	items: T[],
 	operation: DragOperationSnapshot,
@@ -60,7 +55,7 @@ function mutate<T>(
 		prevent();
 		return items;
 	}
-	const sortable = sortableOf(source!);
+	const sortable = source!.sortableIndices();
 	const sourceIndex = indexOf<T>(items, idOf, source!.id);
 	const targetIndex = indexOf<T>(items, idOf, target!.id);
 	if (sourceIndex == -1 || targetIndex == -1) {
@@ -137,7 +132,7 @@ function mutateGroups<T>(
 		}
 		if (sourceIndex != -1 && targetIndex != -1) { break; }
 	}
-	const sortable = sortableOf(source!);
+	const sortable = source!.sortableIndices();
 	if (sourceIndex == -1 && sortable !== null) {
 		// Ids that match no item (computed ids) fall back to the sortable's indices.
 		const from = keyOf<T>(groups, sortable!.initialGroup);
@@ -307,8 +302,22 @@ function droppable(id: string): Droppable {
 	return new Droppable({ id }, null);
 }
 
-function sortable(id: string, index: int32): Sortable {
-	return new Sortable({ id, index }, null);
+// dnd-kit helpers/tests/move.test.ts mockSortableSource.
+class MockSortable extends Draggable {
+	indices: SortableIndices;
+
+	constructor(id: string, indices: SortableIndices, manager: DragDropManager | null) {
+		super({ id, register: false }, manager);
+		this.indices = indices;
+	}
+
+	sortableIndices(): SortableIndices | null {
+		return this.indices;
+	}
+}
+
+function sortable(id: string, index: int32): Draggable {
+	return new MockSortable(id, { initialIndex: index, index, initialGroup: null, group: null }, null);
 }
 
 class Item {
@@ -360,15 +369,15 @@ test "move returns the items and prevents the dragover when canceled or missing 
 test "move reconciles a sortable whose index differs from its place in the items" {
 	const source = sortable("a", 2);
 	const items = ["a", "b", "c", "d"];
-	assert move<string>(items, over(source.draggable, droppable("b")), same).join("") == "bcad";
-	assert move<string>(items, end(source.draggable, droppable("b")), same).join("") == "bcad";
+	assert move<string>(items, over(source, droppable("b")), same).join("") == "bcad";
+	assert move<string>(items, end(source, droppable("b")), same).join("") == "bcad";
 	const settled = sortable("a", 0);
-	assert move<string>(items, over(settled.draggable, droppable("c")), same).join("") == "bcad";
+	assert move<string>(items, over(settled, droppable("c")), same).join("") == "bcad";
 }
 
 test "move of a canceled drop returns the items" {
 	const items = ["a", "b"];
-	assert move<string>(items, end(sortable("a", 1).draggable, droppable("b"), true), same) === items;
+	assert move<string>(items, end(sortable("a", 1), droppable("b"), true), same) === items;
 }
 
 test "swap exchanges the source and target" {
@@ -376,23 +385,12 @@ test "swap exchanges the source and target" {
 	assert swap<string>(["a", "b", "c", "d"], end(draggable("d"), droppable("a")), same).join("") == "dbca";
 }
 
-async function settle(): Promise<void> {
-	for (let i: int32 = 0; i < 40; i += 1) { await Promise.resolve(0); }
-}
-
 test "move falls back to the sortable's indices when its id matches no item" {
-	const manager = new DragDropManager();
-	const source = new Sortable({ id: "computed-a", index: 0 }, manager);
-	source.register();
-	manager.actions.start({ source: "computed-a", coordinates: { x: 0, y: 0 } });
-	await settle();
-	source.index = 2;
 	const items = ["a", "b", "c"];
-	assert move<string>(items, over(source.draggable, droppable("c")), same).join("") == "bca";
-	source.index = 0;
-	const still = over(source.draggable, droppable("c"));
+	const moved = computed(null, 0, null, 2, null);
+	assert move<string>(items, over(moved, droppable("c")), same).join("") == "bca";
+	const still = over(computed(null, 0, null, 0, null), droppable("c"));
 	assert move<string>(items, still, same) === items && still.defaultPrevented;
-	manager.destroy();
 }
 
 test "move and swap of a list of ids need no idOf" {
@@ -419,26 +417,20 @@ function managed(id: string, manager: DragDropManager): Draggable {
 	return new Draggable({ id, register: false }, manager);
 }
 
-function grouped(id: string, index: int32, group: string | null, manager: DragDropManager | null): Sortable {
-	return new Sortable({ id, index, group }, manager);
+function grouped(id: string, index: int32, group: string | null, manager: DragDropManager | null): Draggable {
+	return new MockSortable(id, { initialIndex: index, index, initialGroup: group, group }, manager);
 }
 
-// Starts a drag of a sortable whose id matches no item, then moves it to
-// `index` in `group`, as optimistic sorting would.
-async function computed(
-	manager: DragDropManager,
+// A sortable whose id matches no item, moved from `initialIndex` in
+// `initialGroup` to `index` in `group`, as optimistic sorting would.
+function computed(
+	manager: DragDropManager | null,
 	initialIndex: int32,
 	initialGroup: string | null,
 	index: int32,
 	group: string | null,
-): Promise<Sortable> {
-	const source = grouped("computed", initialIndex, initialGroup, manager);
-	source.register();
-	manager.actions.start({ source: "computed", coordinates: { x: 0, y: 0 } });
-	await settle();
-	source.index = index;
-	source.group = group;
-	return source;
+): Draggable {
+	return new MockSortable("computed", { initialIndex, index, initialGroup, group }, manager);
 }
 
 // dnd-kit helpers/tests/move.test.ts, the grouped record.
@@ -474,11 +466,11 @@ test "move reconciles optimistic sorting within a group and across groups" {
 	const manager = new DragDropManager();
 	const items = groups(["a1", "a2", "a3"], ["b1", "b2"]);
 	const within = grouped("a1", 2, "A", manager);
-	assert shown(move<string>(items, over(within.draggable, droppable("a1")))) == "A:a2,a3,a1 B:b1,b2";
+	assert shown(move<string>(items, over(within, droppable("a1")))) == "A:a2,a3,a1 B:b1,b2";
 	const across = grouped("a2", 0, "B", manager);
-	assert shown(move<string>(items, over(across.draggable, droppable("a2")))) == "A:a1,a3 B:a2,b1,b2";
+	assert shown(move<string>(items, over(across, droppable("a2")))) == "A:a1,a3 B:a2,b1,b2";
 	const settled = groups(["a2", "a3", "a1"], ["b1", "b2"]);
-	const event = over(within.draggable, droppable("a1"));
+	const event = over(within, droppable("a1"));
 	assert move<string>(settled, event) === settled && event.defaultPrevented;
 	manager.destroy();
 }
@@ -486,12 +478,12 @@ test "move reconciles optimistic sorting within a group and across groups" {
 test "move of a computed id within a group and across groups uses the sortable's indices" {
 	const items = groups(["a1", "a2", "a3"], ["b1", "b2"]);
 	const first = new DragDropManager();
-	const within = await computed(first, 0, "A", 2, "A");
-	assert shown(move<string>(items, over(within.draggable, droppable("computed")))) == "A:a2,a3,a1 B:b1,b2";
+	const within = computed(first, 0, "A", 2, "A");
+	assert shown(move<string>(items, over(within, droppable("computed")))) == "A:a2,a3,a1 B:b1,b2";
 	first.destroy();
 	const second = new DragDropManager();
-	const across = await computed(second, 0, "A", 1, "B");
-	assert shown(move<string>(items, over(across.draggable, droppable("computed")))) == "A:a2,a3 B:b1,a1,b2";
+	const across = computed(second, 0, "A", 1, "B");
+	assert shown(move<string>(items, over(across, droppable("computed")))) == "A:a2,a3 B:b1,a1,b2";
 	second.destroy();
 }
 
@@ -501,8 +493,8 @@ test "move of a computed id keeps the groups when it did not move or names no gr
 	for (const pair of cases) {
 		const manager = new DragDropManager();
 		const index: int32 = pair[0] == "A" && pair[1] == "A" ? 0 : 1;
-		const source = await computed(manager, 0, pair[0], index, pair[1]);
-		const event = over(source.draggable, droppable("computed"));
+		const source = computed(manager, 0, pair[0], index, pair[1]);
+		const event = over(source, droppable("computed"));
 		assert move<string>(items, event) === items && event.defaultPrevented, `${pair[0]} ${pair[1]}`;
 		manager.destroy();
 	}
@@ -511,11 +503,11 @@ test "move of a computed id keeps the groups when it did not move or names no gr
 test "swap exchanges within a group, and moves across groups" {
 	const manager = new DragDropManager();
 	const items = groups(["a1", "a2", "a3"], ["b1"]);
-	assert shown(swap<string>(items, over(grouped("a1", 2, "A", manager).draggable, droppable("a1")))) == "A:a3,a2,a1 B:b1";
+	assert shown(swap<string>(items, over(grouped("a1", 2, "A", manager), droppable("a1")))) == "A:a3,a2,a1 B:b1";
 	manager.destroy();
 	const computedSwap = new DragDropManager();
-	const source = await computed(computedSwap, 0, "A", 1, "B");
-	assert shown(swap<string>(groups(["a1", "a2"], ["b1", "b2"]), over(source.draggable, droppable("computed")))) == "A:a2 B:b1,a1,b2";
+	const source = computed(computedSwap, 0, "A", 1, "B");
+	assert shown(swap<string>(groups(["a1", "a2"], ["b1", "b2"]), over(source, droppable("computed")))) == "A:a2 B:b1,a1,b2";
 	computedSwap.destroy();
 }
 

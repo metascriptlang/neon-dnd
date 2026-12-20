@@ -20,6 +20,13 @@ export interface DraggableInput {
 	plugins?: PluginDescriptor<Plugin>[];
 }
 
+export interface SortableIndices {
+	initialIndex: int32;
+	index: int32;
+	initialGroup: string | null;
+	group: string | null;
+}
+
 export enum DraggableStatus {
 	Idle,
 	Dragging,
@@ -67,6 +74,10 @@ export class Draggable extends Entity {
 			(): boolean => this.status == DraggableStatus.Dropping && this.isDragSource,
 		);
 		if (this.isDragSource) { this.statusCell.value = DraggableStatus.Dragging; }
+	}
+
+	sortableIndices(): SortableIndices | null {
+		return null;
 	}
 
 	effects(): Effect[] {

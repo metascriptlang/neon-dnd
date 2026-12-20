@@ -7,7 +7,7 @@ import { ViewDraggable } from "../view/draggable";
 import { ViewDroppable } from "../view/droppable";
 import { DragElement } from "../view/element";
 import { FeedbackOptions, FeedbackType, feedback } from "../view/feedback";
-import { Draggable, DraggableInput, DraggableStatus } from "../entities/draggable";
+import { Draggable, DraggableInput, DraggableStatus, SortableIndices } from "../entities/draggable";
 import { Accept, Droppable, DroppableInput } from "../entities/droppable";
 import { DragDropManager } from "../manager/manager";
 import { DragOperation, DragOperationSnapshot } from "../manager/operation";
@@ -405,6 +405,10 @@ export class SortableDraggable extends ViewDraggable {
 	get initialGroup(): string | null {
 		return this.sortable.initialGroup;
 	}
+
+	sortableIndices(): SortableIndices | null {
+		return { initialIndex: this.initialIndex, index: this.index, initialGroup: this.initialGroup, group: this.group };
+	}
 }
 
 export class SortableDroppable extends ViewDroppable {
@@ -467,6 +471,9 @@ test "a sortable keeps the index and group it had when the drag started" {
 	b.index = 0;
 	assert a.initialIndex == 0 && a.index == 1 && a.initialGroup == "left";
 	assert b.initialIndex == 1 && (a.draggable as SortableDraggable).initialIndex == 0;
+	const draggable: Draggable = a.draggable;
+	const indices = draggable.sortableIndices()!;
+	assert indices.initialIndex == 0 && indices.index == 1 && indices.initialGroup == "left" && indices.group == "right";
 	manager.actions.stop({});
 	await settle();
 	assert manager.dragOperation.status.idle;
