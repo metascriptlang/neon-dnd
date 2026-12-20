@@ -1,6 +1,8 @@
 // dnd-kit packages/abstract/src/core/entities/entity/registry.ts @5fb553a.
 import { Entity } from "./entity";
-import { CleanupFunction, Reactive, effects } from "../state/reactive";
+import { Draggable } from "./draggable";
+import { DragDropManager } from "../manager/manager";
+import { CleanupFunction, Reactive, effect, effects } from "../state/reactive";
 
 export class EntityRegistry<T extends Entity> {
 	private map: Map<string, T> = new Map<string, T>();
@@ -90,4 +92,69 @@ export class EntityRegistry<T extends Entity> {
 		this.map = new Map<string, T>();
 		this.changed();
 	}
+}
+
+function createDraggables(manager: DragDropManager, count: int32): Draggable[] {
+	const list: Draggable[] = [];
+	for (let i: int32 = 0; i < count; i += 1) {
+		list.push(new Draggable({ id: `item-${i}`, register: false }, manager));
+	}
+	return list;
+}
+
+function timeToMountAndUnmount(count: int32): float64 {
+	const manager = new DragDropManager();
+	const registry = manager.registry.draggables;
+	const draggables = createDraggables(manager, count);
+	const start = performance.now();
+	for (const draggable of draggables) { registry.register(draggable.id, draggable); }
+	for (const draggable of draggables) { registry.unregister(draggable.id, draggable); }
+	const elapsed = performance.now() - start;
+	manager.destroy();
+	return elapsed;
+}
+
+function fastest(count: int32): float64 {
+	let best = timeToMountAndUnmount(count);
+	for (let i: int32 = 1; i < 7; i += 1) { best = Math.min(best, timeToMountAndUnmount(count)); }
+	return best;
+}
+
+test "registering and unregistering takes time linear in the number of entities" {
+	fastest(1000);
+	const ratio = fastest(8000) / fastest(1000);
+	assert ratio < 24, `${ratio}`;
+}
+
+test "readers hear entities registered and unregistered" {
+	const manager = new DragDropManager();
+	const registry = manager.registry.draggables;
+	const draggables = createDraggables(manager, 2);
+	const first = draggables[0];
+	const second = draggables[1];
+	const sizes: int32[] = [];
+	const dispose = effect((): CleanupFunction | null => {
+		sizes.push(registry.value.length);
+		return null;
+	});
+	registry.register(first.id, first);
+	registry.register(second.id, second);
+	registry.unregister(first.id, first);
+	assert sizes.join(",") == "0,1,2,1", sizes.join(",");
+	assert !registry.has(first.id);
+	assert registry.get(second.id) === second;
+	dispose();
+	manager.destroy();
+}
+
+test "an entity registered under a new id leaves no entry under the old one" {
+	const manager = new DragDropManager();
+	const registry = manager.registry.draggables;
+	const draggable = createDraggables(manager, 1)[0];
+	registry.register("old", draggable);
+	registry.register("new", draggable);
+	assert !registry.has("old");
+	assert registry.get("new") === draggable;
+	assert registry.value.length == 1 && registry.value[0] === draggable;
+	manager.destroy();
 }
