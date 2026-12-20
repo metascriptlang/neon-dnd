@@ -14,11 +14,11 @@ import { batch, microtask } from "../state/reactive";
 
 const DEFAULT_GROUP = "__default__";
 
-function groupKey(group: string | null): string {
+export function groupKey(group: string | null): string {
 	return group ?? DEFAULT_GROUP;
 }
 
-type SortableInstances = Map<string, Sortable[]>;
+export type SortableInstances = Map<string, Sortable[]>;
 
 function instancesOf(manager: DragDropManager): SortableInstances {
 	const instances: SortableInstances = new Map<string, Sortable[]>();
@@ -36,7 +36,7 @@ function instancesOf(manager: DragDropManager): SortableInstances {
 	return instances;
 }
 
-function indicesOf(instances: SortableInstances): Map<string, int32> {
+export function indicesOf(instances: SortableInstances): Map<string, int32> {
 	const indices = new Map<string, int32>();
 	instances.forEach((group: Sortable[], key: string): void => {
 		for (const sortable of group) { indices.set(sortable.id, sortable.index); }
@@ -46,7 +46,7 @@ function indicesOf(instances: SortableInstances): Map<string, int32> {
 
 // Whether a listener or the app moved, regrouped, added or removed a
 // sortable since the snapshot.
-function hasChanged(indices: Map<string, int32>, instances: SortableInstances, latest: SortableInstances): boolean {
+export function hasChanged(indices: Map<string, int32>, instances: SortableInstances, latest: SortableInstances): boolean {
 	let changed = false;
 	instances.forEach((group: Sortable[], key: string): void => {
 		for (const sortable of group) {
