@@ -364,8 +364,10 @@ test "a suspended drop stays terminal until every hold resumes or one aborts" {
 		const setup = new Setup();
 		const manager = setup.manager;
 		const holds: Suspension[] = [];
+		const heldBy: int32[] = [];
 		for (let i: int32 = 0; i < 2; i += 1) {
 			manager.monitor.onDragEnd((event: DragEndEvent, m: DragDropManager): void => {
+				heldBy.push(i);
 				holds.push(event.suspend());
 			});
 		}
@@ -376,6 +378,7 @@ test "a suspended drop stays terminal until every hold resumes or one aborts" {
 		manager.actions.move({ to: { x: 20, y: 20 } });
 		assert setup.events.join(",") == "start,end";
 		assert manager.dragOperation.targetIdentifier === null;
+		assert heldBy.join(",") == "0,1";
 		if (abort) {
 			holds[0].abort();
 		} else {
