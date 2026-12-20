@@ -12,6 +12,7 @@ import { element } from "../../../neon/src/macros/ui/element";
 import { For } from "../../../neon/src/macros/ui/flow";
 import { MockNode, fireEvent, fireTouch, mockHost, mockNode, render } from "../../../neon/src/render/host";
 import { Host, HostNode, MeasureError, MeasureRect, NeonNode } from "../../../neon/src/render/hostTypes";
+import { Style } from "../../../neon/src/render/style";
 import { DragDropProvider, requireManager } from "./provider";
 import { DragOverlay } from "./dragOverlay";
 import { move } from "../helpers/move";
@@ -19,7 +20,7 @@ import { DragEndEvent, DragOverEvent, DragStartEvent } from "../manager/events";
 import { ViewDraggable } from "../view/draggable";
 import { ViewDroppable } from "../view/droppable";
 import { DragElement } from "../view/element";
-import { feedbackPlugin } from "../view/feedback";
+import { feedback, feedbackPlugin, feedbackStyle } from "../view/feedback";
 import { Sortable } from "../sortable/sortable";
 import { Draggable } from "../entities/draggable";
 import { Accept, Droppable } from "../entities/droppable";
@@ -52,6 +53,13 @@ function handleWhenMounted(draggable: ViewDraggable, handle: DragElement): void 
 	watch(() => { draggable.handle = handle.view === null ? null : handle; });
 }
 
+// What dnd-kit's Feedback plugin writes on the source element, for the app's View to take; none
+// when the manager has no Feedback plugin.
+function sourceStyle(manager: DragDropManager, draggable: Draggable): Accessor<Style> {
+	return accessor<Style>((): Style =>
+		manager.registry.plugins.get(feedback) === null ? {} : feedbackStyle(manager, draggable));
+}
+
 export interface UseDraggableInput {
 	id: string;
 	data?: unknown;
@@ -70,11 +78,13 @@ export class UseDraggable {
 	readonly isDragging: Accessor<boolean>;
 	readonly isDropping: Accessor<boolean>;
 	readonly isDragSource: Accessor<boolean>;
+	readonly style: Accessor<Style>;
 
-	constructor(draggable: ViewDraggable, element: DragElement, handle: DragElement) {
+	constructor(draggable: ViewDraggable, element: DragElement, handle: DragElement, style: Accessor<Style>) {
 		this.draggable = draggable;
 		this.element = element;
 		this.handle = handle;
+		this.style = style;
 		this.isDragging = accessor<boolean>((): boolean => draggable.isDragging);
 		this.isDropping = accessor<boolean>((): boolean => draggable.isDropping);
 		this.isDragSource = accessor<boolean>((): boolean => draggable.isDragSource);
@@ -103,7 +113,7 @@ export function useDraggable(input: UseDraggableInput): UseDraggable {
 	if (disabled !== null) { watch(() => { draggable.disabled = disabled!(); }); }
 	handleWhenMounted(draggable, handle);
 	registered((): CleanupFunction => draggable.register() ?? (() => {}));
-	return new UseDraggable(draggable, element, handle);
+	return new UseDraggable(draggable, element, handle, sourceStyle(manager, draggable));
 }
 
 export interface UseDroppableInput {
@@ -178,9 +188,18 @@ export class UseSortable {
 	readonly isDropping: Accessor<boolean>;
 	readonly isDragSource: Accessor<boolean>;
 	readonly isDropTarget: Accessor<boolean>;
+	readonly style: Accessor<Style>;
 
-	constructor(sortable: Sortable, element: DragElement, handle: DragElement, source: DragElement, target: DragElement) {
+	constructor(
+		sortable: Sortable,
+		element: DragElement,
+		handle: DragElement,
+		source: DragElement,
+		target: DragElement,
+		style: Accessor<Style>,
+	) {
 		this.sortable = sortable;
+		this.style = style;
 		this.element = element;
 		this.handle = handle;
 		this.source = source;
@@ -228,7 +247,7 @@ export function useSortable(input: UseSortableInput): UseSortable {
 		if (target.view !== null) { sortable.target = target; }
 	});
 	registered((): CleanupFunction => sortable.register());
-	return new UseSortable(sortable, element, handle, source, target);
+	return new UseSortable(sortable, element, handle, source, target, sourceStyle(manager, sortable.draggable));
 }
 
 export class DragOperationState {
@@ -373,7 +392,7 @@ test "a tab dragged over its neighbour takes its place, and the overlay drops in
 function HandledTab(props: { id: string }): NeonNode {
 	const tab = useDraggable({ id: props.id });
 	return element(
-		<View {...tab.element.handlers}>
+		<View {...tab.element.handlers} style={tab.style()}>
 			<View {...tab.handle.handlers}><Text>{tab.isDragging() ? "dragging" : "grip"}</Text></View>
 		</View>
 	);
@@ -418,6 +437,7 @@ test "a tab dragged by its handle onto a pane drops on the pane" {
 	frames.step(1);
 	await settle();
 	assert gripText.text == "dragging" && paneText.text == "over", gripText.text + " " + paneText.text;
+	assert tab.style!.transform == "translate(140px, 0px)", `${tab.style!.transform}`;
 	fireTouch(grip.children[0], "onTouchEnd", 150, 10, 6);
 	await settle();
 	frames.step(1);
