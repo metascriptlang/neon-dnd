@@ -16,11 +16,11 @@ dnd-kit, the layered packages, MIT: `~/projects/dnd-kit` @5fb553a (2026-12-20). 
 |---|---|---|
 | `geometry` | 433 | `src/geometry/` |
 | `collision` | 301 | `src/collision/` |
-| `abstract` (manager, entities, sensors, modifiers, plugins) | 4,011 | to port |
-| `helpers` (`move`, `swap`) | 343 | to port |
+| `abstract` (manager, entities, sensors, modifiers, plugins) | 4,011 | `src/manager/`, `src/entities/`, `src/sensors/`, `src/modifiers/`, `src/plugins/` |
+| `helpers` (`move`, `swap`) | 343 | `src/helpers/`, the flat-array forms |
 | `state` (Preact signals) | 322 | Neon signals instead |
-| `dom` (pointer and keyboard sensors, feedback, auto-scroll, accessibility, sortable) | 8,235 | rewritten over Neon events and layout, as the first consumer needs |
-| `solid` (`DragDropProvider`, `useDraggable`, `useDroppable`, `useSortable`, `DragOverlay`) | 840 | the reference for the component surface, Neon being Solid-like |
+| `dom` (pointer and keyboard sensors, feedback, auto-scroll, accessibility, sortable) | 8,235 | `src/view/` (pointer sensor, element, shapes, feedback geometry) and `src/sortable/`, over Neon events and layout, as the first consumer needs; keyboard sensor, auto-scroll and accessibility not yet |
+| `solid` (`DragDropProvider`, `useDraggable`, `useDroppable`, `useSortable`, `DragOverlay`) | 840 | `src/components/`, exported with the rest from `src/index.ms` |
 
 The other candidates were read on 2026-12-20. solid-dnd (thisbeyond) is a smaller rewrite inspired by dnd-kit, with only vertical sorting. dnd-kit's own `@dnd-kit/solid` adapter (February 2026) is the stronger Solid reference.
 
