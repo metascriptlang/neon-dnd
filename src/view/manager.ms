@@ -3,13 +3,21 @@
 import { feedback } from "./feedback";
 import { pointerSensor } from "./pointerSensor";
 import { DragDropManager, DragDropManagerInput } from "../manager/manager";
-import { Plugin, descriptor } from "../plugins/plugin";
+import { Plugin, PluginDescriptor, descriptor } from "../plugins/plugin";
 import { Sensor } from "../sensors/sensor";
+
+export function defaultPlugins(): PluginDescriptor<Plugin>[] {
+	return [descriptor<Plugin>(feedback)];
+}
+
+export function defaultSensors(): PluginDescriptor<Sensor>[] {
+	return [descriptor<Sensor>(pointerSensor)];
+}
 
 export function createManager(input: DragDropManagerInput = {}): DragDropManager {
 	return new DragDropManager({
-		plugins: input.plugins ?? [descriptor<Plugin>(feedback)],
-		sensors: input.sensors ?? [descriptor<Sensor>(pointerSensor)],
+		plugins: input.plugins ?? defaultPlugins(),
+		sensors: input.sensors ?? defaultSensors(),
 		modifiers: input.modifiers,
 		renderer: input.renderer,
 	});
