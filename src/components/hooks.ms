@@ -53,6 +53,7 @@ function handleWhenMounted(draggable: ViewDraggable, handle: DragElement): void 
 
 export interface UseDraggableInput {
 	id: string;
+	data?: unknown;
 	disabled?: Accessor<boolean>;
 	type?: string;
 	sensors?: SensorDescriptor[];
@@ -86,6 +87,7 @@ export function useDraggable(input: UseDraggableInput): UseDraggable {
 	const draggable = new ViewDraggable(
 		{
 			id: input.id,
+			data: input.data,
 			register: false,
 			type: input.type,
 			sensors: input.sensors,
@@ -105,6 +107,7 @@ export function useDraggable(input: UseDraggableInput): UseDraggable {
 
 export interface UseDroppableInput {
 	id: string;
+	data?: unknown;
 	disabled?: Accessor<boolean>;
 	type?: string;
 	accept?: Accept;
@@ -130,6 +133,7 @@ export function useDroppable(input: UseDroppableInput): UseDroppable {
 	const droppable = new ViewDroppable(
 		{
 			id: input.id,
+			data: input.data,
 			register: false,
 			type: input.type,
 			accept: input.accept,
@@ -149,6 +153,7 @@ export interface UseSortableInput {
 	id: string;
 	index: Accessor<int32>;
 	group?: string;
+	data?: unknown;
 	disabled?: Accessor<boolean>;
 	type?: string;
 	accept?: Accept;
@@ -160,19 +165,25 @@ export interface UseSortableInput {
 	plugins?: PluginDescriptor<Plugin>[];
 }
 
+// `source` and `target`, when their Views mount, take the drag and the drop
+// from `element`, as dnd-kit's sourceRef and targetRef do.
 export class UseSortable {
 	readonly sortable: Sortable;
 	readonly element: DragElement;
 	readonly handle: DragElement;
+	readonly source: DragElement;
+	readonly target: DragElement;
 	readonly isDragging: Accessor<boolean>;
 	readonly isDropping: Accessor<boolean>;
 	readonly isDragSource: Accessor<boolean>;
 	readonly isDropTarget: Accessor<boolean>;
 
-	constructor(sortable: Sortable, element: DragElement, handle: DragElement) {
+	constructor(sortable: Sortable, element: DragElement, handle: DragElement, source: DragElement, target: DragElement) {
 		this.sortable = sortable;
 		this.element = element;
 		this.handle = handle;
+		this.source = source;
+		this.target = target;
 		this.isDragging = accessor<boolean>((): boolean => sortable.isDragging);
 		this.isDropping = accessor<boolean>((): boolean => sortable.isDropping);
 		this.isDragSource = accessor<boolean>((): boolean => sortable.isDragSource);
@@ -184,12 +195,15 @@ export function useSortable(input: UseSortableInput): UseSortable {
 	const manager = requireManager("useSortable");
 	const element = new DragElement();
 	const handle = new DragElement();
+	const source = new DragElement();
+	const target = new DragElement();
 	const index = input.index;
 	const sortable = new Sortable(
 		{
 			id: input.id,
 			index: untrack<int32>(index),
 			group: input.group,
+			data: input.data,
 			type: input.type,
 			accept: input.accept,
 			collisionPriority: input.collisionPriority,
@@ -206,8 +220,14 @@ export function useSortable(input: UseSortableInput): UseSortable {
 	const disabled = input.disabled;
 	if (disabled !== null) { watch(() => { sortable.disabled = disabled!(); }); }
 	handleWhenMounted(sortable.draggable, handle);
+	watch(() => {
+		if (source.view !== null) { sortable.source = source; }
+	});
+	watch(() => {
+		if (target.view !== null) { sortable.target = target; }
+	});
 	registered((): CleanupFunction => sortable.register());
-	return new UseSortable(sortable, element, handle);
+	return new UseSortable(sortable, element, handle, source, target);
 }
 
 export class DragOperationState {
@@ -389,4 +409,35 @@ test "a tab dragged by its handle onto a pane drops on the pane" {
 	await settle();
 	assert log.join(",") == "tab on pane", log.join(",");
 	setFrameDriver(null);
+}
+
+class TabData {
+	readonly title: string = "split";
+}
+
+function SplitTab(props: { log: string[] }): NeonNode {
+	const data = new TabData();
+	const tab = useSortable({ id: "split", index: accessor<int32>((): int32 => 0), data });
+	props.log.push(tab.sortable.source === tab.element && tab.sortable.target === tab.element ? "element" : "split");
+	onCleanup(() => {
+		const s = tab.sortable;
+		props.log.push(s.source === tab.source && s.target === tab.target && s.draggable.data === data && s.droppable.data === data ? "split" : "element");
+	});
+	return element(
+		<View {...tab.target.handlers}>
+			<View {...tab.source.handlers}><Text>split</Text></View>
+		</View>
+	);
+}
+
+test "a sortable's own source and target take the drag and the drop once their Views mount" {
+	const log: string[] = [];
+	const dispose = createRoot((disposeRoot: () => void): () => void => {
+		render(element(
+			<DragDropProvider><SplitTab log={log} /></DragDropProvider>
+		), mockHost(), mockNode("root") as unknown as HostNode);
+		return disposeRoot;
+	});
+	dispose();
+	assert log.join(",") == "element,split", log.join(",");
 }
