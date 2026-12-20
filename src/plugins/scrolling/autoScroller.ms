@@ -1,8 +1,10 @@
 // dnd-kit packages/dom/src/core/plugins/scrolling/AutoScroller.ts @5fb553a.
 import { ScrollOptions, scrollView, scrollerOf } from "./scroller";
+import { KeyboardInput } from "../../view/keys";
 import { scheduler } from "../../view/scheduler";
 import { MeasuredHost } from "../../view/measuredHost";
 import { setFrameDriver, useManualFrames } from "../../../../neon/src/animation/frame";
+import { neonEvent } from "../../../../neon/src/render/event";
 import { Draggable } from "../../entities/draggable";
 import { DragDropManager } from "../../manager/manager";
 import { Point } from "../../geometry/point";
@@ -31,6 +33,16 @@ export class AutoScroller extends Plugin {
 	constructor(manager: DragDropManager, options: unknown) {
 		super(manager, options);
 		const scroller = scrollerOf(manager);
+		// dnd-kit's KeyboardSensor turns auto-scroll off for its drag; the rule lives here so the
+		// keyboard sensor does not import this plugin.
+		this.registerEffect((): CleanupFunction | null => {
+			const operation = manager.dragOperation;
+			if (operation.status.idle || !(operation.activatorEvent instanceof KeyboardInput) || this.isDisabled()) {
+				return null;
+			}
+			this.disable();
+			return () => { this.enable(); };
+		});
 		this.registerEffect((): CleanupFunction | null => {
 			if (this.disabled) { return null; }
 			const operation = manager.dragOperation;
@@ -106,6 +118,31 @@ test "dragging near an edge keeps scrolling until the pointer leaves it" {
 		manager.destroy();
 		setFrameDriver(null);
 	}
+}
+
+test "a keyboard drag turns auto-scroll off until it ends" {
+	useManualFrames();
+	const measured = new MeasuredHost();
+	const manager = new DragDropManager({ plugins: [descriptor<Plugin>(autoScroller)] });
+	const plugin = manager.registry.plugins.get(autoScroller)!;
+	const scroller = scrollerOf(manager);
+	scroller.register(scrollView(measured, 0, 0, 100, 100, 500));
+	new Draggable({ id: "a", register: false }, manager).register();
+	const key = new KeyboardInput(neonEvent("keydown"));
+	manager.actions.start({ source: "a", coordinates: { x: 50, y: 50 }, event: key });
+	await settle();
+	assert plugin.disabled;
+	manager.actions.move({ to: { x: 50, y: 95 }, event: key });
+	await settle();
+	assert !scroller.autoScrolling;
+	manager.actions.stop({});
+	await settle();
+	assert !plugin.disabled;
+	manager.actions.start({ source: "a", coordinates: { x: 50, y: 50 } });
+	await settle();
+	assert !plugin.disabled;
+	manager.destroy();
+	setFrameDriver(null);
 }
 
 test "a zero threshold turns auto-scroll off on that axis" {
