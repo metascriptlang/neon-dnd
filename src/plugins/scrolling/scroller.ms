@@ -7,12 +7,14 @@ import {
 	canScroll, detectScrollIntent, directionOf, step,
 } from "./scrollElement";
 import { ScrollIntent, ScrollIntentTracker } from "./scrollIntent";
+import { KeyboardInput } from "../../view/keys";
 import { scheduler } from "../../view/scheduler";
 import { ScrollViewHandle } from "../../../../neon/src/components/primitives";
 import { useManualFrames, setFrameDriver } from "../../../../neon/src/animation/frame";
 import { neonEvent } from "../../../../neon/src/render/event";
 import { MeasuredHost } from "../../view/measuredHost";
 import { Draggable } from "../../entities/draggable";
+import { DragMoveEvent } from "../../manager/events";
 import { DragDropManager } from "../../manager/manager";
 import { Point } from "../../geometry/point";
 import { area, containsPoint } from "../../geometry/rectangle";
@@ -49,6 +51,7 @@ export class Scroller extends CorePlugin {
 	private meta: ScrollMeta | null = null;
 	private previousScrollables: ScrollElement[] | null = null;
 	private stopEnd: CleanupFunction;
+	private stopMove: CleanupFunction;
 	private readonly applyScroll: () => void;
 
 	constructor(manager: DragDropManager, options: unknown) {
@@ -63,6 +66,22 @@ export class Scroller extends CorePlugin {
 			meta!.element.scrollBy(meta!.by);
 		};
 		this.stopEnd = manager.monitor.onDragEnd((): void => { this.reset(); });
+		// A keyboard move that can scroll scrolls instead of moving the drag.
+		this.stopMove = manager.monitor.onDragMove((event: DragMoveEvent, m: DragDropManager): Promise<void> | null => {
+			const by = event.by;
+			if (
+				this.disabled || event.defaultPrevented || by === null ||
+				!(manager.dragOperation.activatorEvent instanceof KeyboardInput)
+			) {
+				return null;
+			}
+			if (!this.scroll(by!)) { return null; }
+			event.preventDefault();
+			const meta = this.meta;
+			if (meta === null) { return null; }
+			if (meta!.state == MetaState.Queued) { meta!.state = MetaState.Accepted; }
+			return meta!.completion;
+		});
 	}
 
 	get elements(): ScrollElement[] {
@@ -176,6 +195,7 @@ export class Scroller extends CorePlugin {
 
 	destroy(): void {
 		this.stopEnd();
+		this.stopMove();
 		this.intentTracker.destroy();
 		super.destroy();
 		this.reset();
@@ -235,6 +255,31 @@ test "the pointer near a ScrollView's bottom edge scrolls it down once the point
 	manager.actions.move({ to: { x: 50, y: 50 } });
 	await settle();
 	assert !plugin.scroll();
+	manager.destroy();
+	setFrameDriver(null);
+}
+
+test "a keyboard move near an edge scrolls the ScrollView and leaves the drag where it is" {
+	const frames = useManualFrames();
+	const measured = new MeasuredHost();
+	const manager = new DragDropManager();
+	const plugin = scrollerOf(manager);
+	const list = scrollView(measured, 0, 0, 100, 100, 500);
+	plugin.register(list);
+	new Draggable({ id: "a", register: false }, manager).register();
+	const key = new KeyboardInput(neonEvent("keydown"));
+	manager.actions.start({ source: "a", coordinates: { x: 50, y: 95 }, event: key });
+	await settle();
+	manager.actions.move({ by: { x: 0, y: 10 }, event: key });
+	await settle();
+	frames.step(1);
+	await settle();
+	assert list.offset.y > 0, `${list.offset.y}`;
+	assert manager.dragOperation.position.current.y == 95;
+	plugin.disable();
+	manager.actions.move({ by: { x: 0, y: 10 }, event: key });
+	await settle();
+	assert manager.dragOperation.position.current.y == 105;
 	manager.destroy();
 	setFrameDriver(null);
 }
