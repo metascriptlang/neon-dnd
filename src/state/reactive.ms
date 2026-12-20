@@ -5,8 +5,8 @@
 import { Signal, untrack } from "../../../neon/src/core/signal";
 import { createEffect } from "../../../neon/src/core/effect";
 import { createRoot, runWithOwner } from "../../../neon/src/core/owner";
-import { flush, isTracking } from "../../../neon/src/core/runtime";
-import { Cleanup, Dispose } from "../../../neon/src/core/types";
+import { flush, getOwner, isTracking } from "../../../neon/src/core/runtime";
+import { Cleanup, Computation, Dispose } from "../../../neon/src/core/types";
 
 export type CleanupFunction = () => void;
 export type Effect = () => CleanupFunction | null;
@@ -100,45 +100,70 @@ export class Derived<T> {
 	}
 }
 
-// A Preact effect: one function tracks what it reads, runs at once and again
-// after each change, and its returned cleanup runs before the next run and on
-// dispose, including a dispose from inside its own run.
-export function effect(fn: Effect): CleanupFunction {
-	let cleanup: CleanupFunction | null = null;
+class EffectSlot {
+	fn: Effect;
+	cleanup: CleanupFunction | null = null;
+	disposed: boolean = false;
+	running: boolean = false;
+
+	constructor(fn: Effect) {
+		this.fn = fn;
+	}
+
+	runCleanup(): void {
+		const last = this.cleanup;
+		this.cleanup = null;
+		if (last !== null) { last!(); }
+	}
+}
+
+// Preact effects that share one Neon root, so a group costs one owner however
+// many effects it holds. Each function tracks what it reads, runs at once and
+// flushes before the next is created, runs again after each change, and its
+// returned cleanup runs before the next run and on dispose, including a
+// dispose from inside its own run.
+function effectGroup(list: Effect[]): CleanupFunction {
+	const slots: EffectSlot[] = [];
 	let disposed = false;
-	let running = false;
 	let firstError: Error | null = null;
 	let release: Dispose | null = null;
-	const runCleanup = (): void => {
-		const last = cleanup;
-		cleanup = null;
-		if (last !== null) { last(); }
-	};
 	const dispose = (): void => {
 		if (disposed) { return; }
 		disposed = true;
-		if (running) { return; }
-		runCleanup();
-		if (release !== null) { release!(); }
+		let busy = false;
+		for (const slot of slots) {
+			slot.disposed = true;
+			if (slot.running) { busy = true; } else { slot.runCleanup(); }
+		}
+		if (!busy && release !== null) { release!(); }
 	};
-	batch(() => {
-		runWithOwner<void>(null, (): void => {
-			createRoot<void>((root: Dispose): void => {
-				release = root;
+	const owner = runWithOwner<Computation | null>(null, (): Computation | null =>
+		createRoot<Computation | null>((root: Dispose): Computation | null => {
+			release = root;
+			return getOwner();
+		}),
+	);
+	const root = release!;
+	for (const fn of list) {
+		if (firstError !== null) { break; }
+		const slot = new EffectSlot(fn);
+		slots.push(slot);
+		batch(() => {
+			runWithOwner<void>(owner, (): void => {
 				createEffect<int32>(
 					(prev: int32 | null): int32 => {
-						runCleanup();
-						if (disposed) { return 0; }
-						running = true;
+						slot.runCleanup();
+						if (slot.disposed) { return 0; }
+						slot.running = true;
 						try {
-							cleanup = fn();
+							slot.cleanup = slot.fn();
 						} catch (error) {
 							if (prev === null) { firstError = error; } else { throw error; }
 						} finally {
-							running = false;
+							slot.running = false;
 						}
-						if (disposed) {
-							runCleanup();
+						if (slot.disposed) {
+							slot.runCleanup();
 							microtask(() => { root(); });
 						}
 						return (prev ?? 0) + 1;
@@ -147,7 +172,7 @@ export function effect(fn: Effect): CleanupFunction {
 				);
 			});
 		});
-	});
+	}
 	const failure = firstError;
 	if (failure !== null) {
 		dispose();
@@ -156,12 +181,12 @@ export function effect(fn: Effect): CleanupFunction {
 	return dispose;
 }
 
+export function effect(fn: Effect): CleanupFunction {
+	return effectGroup([fn]);
+}
+
 export function effects(list: Effect[]): CleanupFunction {
-	const disposers: CleanupFunction[] = [];
-	for (const fn of list) { disposers.push(effect(fn)); }
-	return () => {
-		for (const dispose of disposers) { dispose(); }
-	};
+	return effectGroup(list);
 }
 
 test "a read serves the latest write and an effect runs before the write returns" {
@@ -196,6 +221,29 @@ test "an effect's cleanup runs before its next run and on dispose" {
 	count.value = 1;
 	dispose();
 	assert log.join(",") == "run 0,clean 0,run 1,clean 1";
+}
+
+test "effects in a list run in order, each flushed before the next, and one dispose cleans up all" {
+	const count = new Reactive<int32>(0);
+	const log: string[] = [];
+	const watch = effect(() => {
+		log.push("saw " + count.value.toString());
+		return null;
+	});
+	const dispose = effects([
+		(): CleanupFunction | null => {
+			count.value = 1;
+			return () => { log.push("clean a"); };
+		},
+		(): CleanupFunction | null => {
+			log.push("b");
+			return () => { log.push("clean b"); };
+		},
+	]);
+	dispose();
+	count.value = 2;
+	assert log.join(",") == "saw 0,saw 1,b,clean a,clean b,saw 2", log.join(",");
+	watch();
 }
 
 test "an effect can dispose itself while it runs" {
