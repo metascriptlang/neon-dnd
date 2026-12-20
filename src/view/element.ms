@@ -6,6 +6,7 @@ import { NeonEvent, neonEvent } from "../../../neon/src/render/event";
 import { ViewHandle } from "../../../neon/src/components/primitives";
 import { Rectangle } from "../geometry/rectangle";
 import { CleanupFunction, Reactive } from "../state/reactive";
+import { BLUR, FOCUS, KEY_DOWN } from "./keys";
 
 export type ElementListener = (event: NeonEvent) => void;
 
@@ -33,6 +34,9 @@ export interface ElementHandlers {
 	onResponderTerminationRequest: (event: NeonEvent) => boolean;
 	onResponderTerminate: (event: NeonEvent) => void;
 	onLayout: (event: NeonEvent) => void;
+	onKeyDown: (event: NeonEvent) => void;
+	onFocus: (event: NeonEvent) => void;
+	onBlur: (event: NeonEvent) => void;
 }
 
 class Entry {
@@ -61,6 +65,9 @@ export class DragElement {
 			onResponderTerminationRequest: (event: NeonEvent): boolean => !this.captured,
 			onResponderTerminate: (event: NeonEvent): void => { this.dispatch(POINTER_CANCEL, event); },
 			onLayout: (event: NeonEvent): void => { this.dispatch(LAYOUT, event); },
+			onKeyDown: (event: NeonEvent): void => { this.dispatch(KEY_DOWN, event); },
+			onFocus: (event: NeonEvent): void => { this.dispatch(FOCUS, event); },
+			onBlur: (event: NeonEvent): void => { this.dispatch(BLUR, event); },
 		};
 	}
 
@@ -151,4 +158,16 @@ test "a responder taking the touch away cancels it" {
 	element.listen(POINTER_CANCEL, (event: NeonEvent): void => { canceled = true; });
 	element.handlers.onResponderTerminate(touch("responderterminate", 0, 0));
 	assert canceled;
+}
+
+test "a View's key and focus events reach the listeners a keyboard sensor adds" {
+	const element = new DragElement();
+	const heard: string[] = [];
+	for (const type of [KEY_DOWN, FOCUS, BLUR]) {
+		element.listen(type, (event: NeonEvent): void => { heard.push(type); });
+	}
+	element.handlers.onFocus(neonEvent(FOCUS));
+	element.handlers.onKeyDown(neonEvent(KEY_DOWN));
+	element.handlers.onBlur(neonEvent(BLUR));
+	assert heard.join(",") == "focus,keydown,blur";
 }
