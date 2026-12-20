@@ -20,6 +20,7 @@ import { CENTERED, Rectangle } from "../geometry/rectangle";
 import { DragDropManager } from "../manager/manager";
 import { DragMoveEvent, DragOverEvent } from "../manager/events";
 import { Plugin } from "../plugins/plugin";
+import { scroller, scrollerOf } from "../plugins/scrolling/scroller";
 import { CleanupFunction, batch } from "../state/reactive";
 import { DragTask, DragTasks } from "../utilities/dragTasks";
 
@@ -54,6 +55,18 @@ export class SortableKeyboardPlugin extends Plugin {
 	constructor(manager: DragDropManager, options: unknown) {
 		super(manager, options);
 		this.tasks = new DragTasks(manager, (): boolean => !this.disabled);
+		this.registerEffect((): CleanupFunction | null => {
+			const operation = manager.dragOperation;
+			if (!(operation.activatorEvent instanceof KeyboardInput) || !isSortableSource(operation.source)) {
+				return null;
+			}
+			if (!operation.status.initialized) { return null; }
+			const found = manager.registry.plugins.get(scroller);
+			if (found === null) { return null; }
+			const plugin = found!;
+			plugin.disable();
+			return () => { plugin.enable(); };
+		});
 		this.unsubscribe = manager.monitor.onDragMove(
 			(event: DragMoveEvent, m: DragDropManager): Promise<void> | null => {
 				const operation = manager.dragOperation;
@@ -250,6 +263,17 @@ class Setup {
 		this.plugin.destroy();
 		this.manager.destroy();
 	}
+}
+
+test "a keyboard drag of a sortable turns the Scroller off until it ends" {
+	const s = new Setup([null, null]);
+	const plugin = scrollerOf(s.manager);
+	assert await s.start();
+	assert plugin.disabled;
+	s.manager.actions.stop({});
+	await settle();
+	assert !plugin.disabled;
+	s.done();
 }
 
 // dnd-kit sortable/plugins/__tests__/sorting-lifecycle.test.ts "keyboard sorting completion".
