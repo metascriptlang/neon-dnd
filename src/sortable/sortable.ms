@@ -6,6 +6,7 @@
 import { ViewDraggable } from "../view/draggable";
 import { ViewDroppable } from "../view/droppable";
 import { DragElement } from "../view/element";
+import { FeedbackOptions, FeedbackType, feedback } from "../view/feedback";
 import { Draggable, DraggableInput, DraggableStatus } from "../entities/draggable";
 import { Accept, Droppable, DroppableInput } from "../entities/droppable";
 import { DragDropManager } from "../manager/manager";
@@ -14,7 +15,7 @@ import { CollisionDetector } from "../collision/types";
 import { defaultCollisionDetection } from "../collision/detectors";
 import { Alignment, Rectangle } from "../geometry/rectangle";
 import { ModifierDescriptor } from "../modifiers/modifier";
-import { CorePlugin, Plugin, PluginDescriptor } from "../plugins/plugin";
+import { CorePlugin, Plugin, PluginDescriptor, configure } from "../plugins/plugin";
 import { SensorDescriptor } from "../sensors/sensor";
 import { CleanupFunction, Effect, Reactive, batch, untracked } from "../state/reactive";
 
@@ -124,7 +125,10 @@ export class Sortable {
 				alignment: input.alignment,
 				plugins: input.plugins,
 				effects: (): Effect[] => {
-					const list: Effect[] = [(): CleanupFunction | null => { this.recordStart(); return null; }];
+					const list: Effect[] = [
+						(): CleanupFunction | null => { this.recordStart(); return null; },
+						(): CleanupFunction | null => { this.followMovedSource(); return null; },
+					];
 					if (own !== null) {
 						for (const fn of own!()) { list.push(fn); }
 					}
@@ -154,6 +158,14 @@ export class Sortable {
 				starts.set(this.id, new Start(this.index, this.group));
 			});
 		}
+	}
+
+	private followMovedSource(): void {
+		const target = this.droppable.element;
+		const isDragSource = this.draggable.isDragSource;
+		const config = this.draggable.pluginConfig(feedback);
+		const type = config === null ? FeedbackType.Default : (config as FeedbackOptions).feedback ?? FeedbackType.Default;
+		if (type == FeedbackType.Move && isDragSource) { this.droppable.disabled = target === null; }
 	}
 
 	get index(): int32 {
@@ -533,5 +545,23 @@ test "a drag from one sortable over another is a sortable operation" {
 	assert isSortableOperation(manager.dragOperation) && isSortableOperation(manager.dragOperation.snapshot());
 	await manager.actions.setDropTarget("plain");
 	assert !isSortable(manager.dragOperation.target) && !isSortableOperation(manager.dragOperation);
+	manager.destroy();
+}
+
+test "a source whose own feedback moves it stops being a drop target unless it has a target" {
+	const manager = new DragDropManager();
+	const moved = configure<Plugin>(feedback, new FeedbackOptions({ feedback: FeedbackType.Move }));
+	const bare = new Sortable({ id: "bare", index: 0, plugins: [moved] }, manager);
+	const placed = new Sortable({ id: "placed", index: 1, plugins: [moved] }, manager, new DragElement());
+	bare.register();
+	placed.register();
+	manager.actions.start({ source: "bare", coordinates: { x: 0, y: 0 } });
+	await settle();
+	assert bare.droppable.disabled;
+	manager.actions.stop({});
+	await settle();
+	manager.actions.start({ source: "placed", coordinates: { x: 0, y: 0 } });
+	await settle();
+	assert !placed.droppable.disabled;
 	manager.destroy();
 }
