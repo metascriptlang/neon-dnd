@@ -15,7 +15,7 @@ import { StatusValue } from "./status";
 import { Draggable, DraggableStatus } from "../entities/draggable";
 import { Point } from "../geometry/point";
 import { idChangesPending } from "../entities/entity";
-import { CleanupFunction, batch, effect, microtask } from "../state/reactive";
+import { CleanupFunction, batch, effect, microtask, untracked } from "../state/reactive";
 
 enum Phase {
 	Idle,
@@ -441,4 +441,299 @@ test "relative and absolute moves land where serial application puts them" {
 			manager.destroy();
 		}
 	}
+}
+
+// "does not use the previous drag as a fallback for an unknown source"
+test "a finished drag is no fallback for an unknown source" {
+	const setup = new Setup();
+	setup.start();
+	await settle();
+	setup.manager.actions.stop();
+	await settle();
+	assert throwsWith(() => { setup.start("missing"); }, "without a drag source");
+	assert setup.manager.dragOperation.status.idle;
+	assert !setup.start("B").signal.aborted;
+	setup.manager.destroy();
+}
+
+test "a late initial render is ignored while a new drag initializes" {
+	const setup = new Setup();
+	const manager = setup.manager;
+	const operation = manager.dragOperation;
+	const first = new Deferred();
+	const second = new Deferred();
+	manager.renderer = (): Promise<void> => first.promise;
+	const old = setup.start();
+	manager.renderer = (): Promise<void> => resolved();
+	old.abort();
+	await settle();
+	manager.renderer = (): Promise<void> => second.promise;
+	const current = setup.start("B");
+	first.resolve();
+	await settle();
+	assert operation.status.initializing && operation.controller === current;
+	assert setup.events.join(",") == "end";
+	second.resolve();
+	await settle();
+	assert setup.events.join(",") == "end,start";
+	manager.destroy();
+}
+
+test "a throwing beforedragstart or dragend listener releases the drag before the error leaves" {
+	for (const name of ["beforedragstart", "dragend"]) {
+		const setup = new Setup();
+		const manager = setup.manager;
+		const monitor = manager.monitor;
+		const remove = name == "dragend"
+			? monitor.onDragEnd((event: DragEndEvent, m: DragDropManager): void => {
+				throw new Error(name);
+			})
+			: monitor.onBeforeDragStart((event: BeforeDragStartEvent, m: DragDropManager): void => {
+				throw new Error(name);
+			});
+		if (name == "dragend") {
+			setup.start();
+			await settle();
+			assert throwsWith(() => { manager.actions.stop(); }, name), name;
+		} else {
+			assert throwsWith(() => { setup.start(); }, name), name;
+		}
+		assert manager.dragOperation.status.idle, name;
+		remove();
+		assert !setup.start("B").signal.aborted, name;
+		manager.destroy();
+	}
+}
+
+test "an aborted start stops dispatching before it can cancel the next drag" {
+	const setup = new Setup();
+	const manager = setup.manager;
+	const seen: string[] = [];
+	let remove: () => void = () => {};
+	remove = manager.monitor.onBeforeDragStart((event: BeforeDragStartEvent, m: DragDropManager): void => {
+		remove();
+		manager.dragOperation.controller!.abort();
+		setup.start("B");
+	});
+	manager.monitor.onBeforeDragStart((event: BeforeDragStartEvent, m: DragDropManager): void => {
+		const source = event.operation.source;
+		const id = source === null ? "none" : source!.id;
+		seen.push(id);
+		if (id == "A") { manager.actions.stop({ canceled: true }); }
+	});
+	setup.start();
+	await settle();
+	assert seen.join(",") == "B";
+	assert setup.events.join(",") == "start";
+	assert manager.dragOperation.source!.id == "B";
+	manager.destroy();
+}
+
+test "no listener runs after one destroys the manager" {
+	for (const name of ["dragstart", "dragmove", "dragover", "dragend"]) {
+		const setup = new Setup();
+		const manager = setup.manager;
+		const monitor = manager.monitor;
+		for (const late of [false, true]) {
+			const act = (): void => {
+				if (late) {
+					setup.events.push("late");
+				} else {
+					manager.destroy();
+				}
+			};
+			if (name == "dragstart") {
+				monitor.onDragStart((event: DragStartEvent, m: DragDropManager): void => { act(); });
+			} else if (name == "dragmove") {
+				monitor.onDragMove((event: DragMoveEvent, m: DragDropManager): Promise<void> | null => {
+					act();
+					return null;
+				});
+			} else if (name == "dragover") {
+				monitor.onDragOver((event: DragOverEvent, m: DragDropManager): Promise<void> | null => {
+					act();
+					return null;
+				});
+			} else {
+				monitor.onDragEnd((event: DragEndEvent, m: DragDropManager): void => { act(); });
+			}
+		}
+		setup.start();
+		await settle();
+		if (name == "dragmove") { manager.actions.move({ by: { x: 1, y: 0 } }); }
+		if (name == "dragover") { await manager.actions.setDropTarget("B"); }
+		if (name == "dragend") { manager.actions.stop(); }
+		await settle();
+		assert manager.dragOperation.status.idle, name;
+		assert !setup.events.includes("late"), name;
+	}
+}
+
+test "no dragend is sent after a teardown during the abort or the canceled write" {
+	for (const during of ["abort", "canceled"]) {
+		const setup = new Setup();
+		const manager = setup.manager;
+		const operation = manager.dragOperation;
+		const controller = setup.start();
+		await settle();
+		const destroy = (): void => {
+			manager.destroy();
+			setup.events.push("destroyed");
+		};
+		if (during == "abort") { controller.signal.addEventListener("abort", destroy); }
+		const dispose = effect((): CleanupFunction | null => {
+			if (during == "canceled" && operation.canceled) { untracked<void>(destroy); }
+			return null;
+		});
+		manager.actions.stop({ canceled: true });
+		await settle();
+		assert setup.events.join(",") == "start,destroyed", during;
+		assert operation.status.idle, during;
+		assert operation.canceled == (during == "canceled"), during;
+		dispose();
+	}
+}
+
+test "an external abort cancels a draining drop exactly once" {
+	const setup = new Setup();
+	const manager = setup.manager;
+	const work = new Deferred();
+	const controller = setup.start();
+	await settle();
+	manager.monitor.onDragMove((event: DragMoveEvent, m: DragDropManager): Promise<void> | null =>
+		work.promise);
+	manager.monitor.onDragEnd((event: DragEndEvent, m: DragDropManager): void => {
+		manager.actions.stop({ canceled: true });
+	});
+	manager.actions.move({ to: { x: 10, y: 5 } });
+	manager.actions.stop();
+	assert setup.ends.length == 0;
+	controller.abort();
+	assert setup.ends.length == 1 && setup.ends[0].canceled;
+	work.resolve();
+	await settle();
+	assert setup.ends.length == 1;
+	assert manager.dragOperation.status.idle;
+	manager.destroy();
+}
+
+test "a source change before the write discards the default movement" {
+	const setup = new Setup();
+	const manager = setup.manager;
+	setup.start();
+	await settle();
+	manager.actions.move({ to: { x: 10, y: 20 } });
+	manager.actions.setDragSource("B");
+	await settle();
+	assert manager.dragOperation.position.current.equals({ x: 0, y: 0 });
+	manager.destroy();
+}
+
+test "newer nested input stays ahead of a stale relative or absolute write" {
+	for (const relative of [false, true]) {
+		const setup = new Setup();
+		const manager = setup.manager;
+		setup.start();
+		await settle();
+		let remove: () => void = () => {};
+		remove = manager.monitor.onDragMove((event: DragMoveEvent, m: DragDropManager): Promise<void> | null => {
+			remove();
+			manager.actions.move({ to: { x: 20, y: 30 } });
+			return null;
+		});
+		const point: Point = { x: 5, y: 5 };
+		if (relative) {
+			manager.actions.move({ by: point });
+		} else {
+			manager.actions.move({ to: point });
+		}
+		manager.actions.stop();
+		await settle();
+		assert setup.ends[0].operation.position.current.equals({ x: 20, y: 30 }), `${relative}`;
+		manager.destroy();
+	}
+}
+
+// "dispatches an older queued move after a prevented absolute move" and "skips ... committed ..."
+test "an older queued move runs after a prevented absolute move, not after a committed one" {
+	for (const prevent of [false, true]) {
+		const setup = new Setup();
+		const manager = setup.manager;
+		const first = new Deferred();
+		const delivered: float64[] = [];
+		manager.monitor.onDragMove((event: DragMoveEvent, m: DragDropManager): Promise<void> | null => {
+			if (event.to !== null) {
+				if (prevent) { event.preventDefault(); }
+				return null;
+			}
+			delivered.push(event.by!.x);
+			return event.by!.x == 1 ? first.promise : null;
+		});
+		setup.start();
+		await settle();
+		manager.actions.move({ by: { x: 1, y: 0 } });
+		manager.actions.move({ by: { x: 2, y: 0 } });
+		manager.actions.move({ to: { x: 30, y: 0 } });
+		manager.actions.move({ by: { x: 4, y: 0 } });
+		manager.actions.stop();
+		await settle();
+		assert delivered.join(",") == "1", `${prevent}`;
+		first.resolve();
+		await settle();
+		assert delivered.join(",") == (prevent ? "1,2,4" : "1,4"), `${prevent} ${delivered.join(",")}`;
+		assert setup.ends.length == 1, `${prevent}`;
+		assert setup.ends[0].operation.position.current.x == (prevent ? 7 : 34), `${prevent}`;
+		manager.destroy();
+	}
+}
+
+test "a throwing cancellation still destroys the registry" {
+	const setup = new Setup();
+	const manager = setup.manager;
+	setup.start();
+	await settle();
+	manager.monitor.onDragEnd((event: DragEndEvent, m: DragDropManager): void => {
+		throw new Error("cancel");
+	});
+	assert throwsWith(() => { manager.destroy(); }, "cancel");
+	assert !manager.registry.draggables.has("A");
+}
+
+test "a teardown on dropped requests no further render" {
+	const setup = new Setup();
+	const manager = setup.manager;
+	const operation = manager.dragOperation;
+	setup.start();
+	await settle();
+	let renders: int32 = 0;
+	manager.renderer = (): Promise<void> => {
+		renders += 1;
+		return resolved();
+	};
+	const dispose = effect((): CleanupFunction | null => {
+		if (operation.status.dropped) { untracked<void>(() => { manager.destroy(); }); }
+		return null;
+	});
+	manager.actions.stop();
+	await settle();
+	assert operation.status.idle;
+	assert renders == 1, `${renders}`;
+	dispose();
+}
+
+test "destroying the manager releases a suspended drop that nobody resumes" {
+	const setup = new Setup();
+	const manager = setup.manager;
+	const holds: Suspension[] = [];
+	manager.monitor.onDragEnd((event: DragEndEvent, m: DragDropManager): void => {
+		holds.push(event.suspend());
+	});
+	setup.start();
+	await settle();
+	manager.actions.stop();
+	manager.destroy();
+	assert manager.dragOperation.status.idle;
+	holds[0].resume();
+	await settle();
+	assert manager.dragOperation.status.idle;
 }
