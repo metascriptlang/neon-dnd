@@ -6,7 +6,7 @@ import { MeasuredHost } from "../view/measuredHost";
 import { Draggable } from "../entities/draggable";
 import { DragDropManager } from "../manager/manager";
 import { CorePlugin, Plugin, descriptor } from "./plugin";
-import { batch, microtask, untracked } from "../state/reactive";
+import { batch, untracked } from "../state/reactive";
 
 // One measurement pass for a change that can move several droppables.
 export function refreshCollisionGeometry(manager: DragDropManager): void {
@@ -82,13 +82,10 @@ export class CollisionGeometry extends CorePlugin {
 			return pending!.work;
 		}
 		const entry = new Pending(controller, source);
-		entry.work = new Promise<void>((resolve, reject) => {
-			microtask(() => {
-				// Requests ready together share it; a later one measures any layout written after it.
-				if (this.pending === entry) { this.pending = null; }
-				if (this.current(controller, source)) { refreshCollisionGeometry(this.manager); }
-				resolve();
-			});
+		entry.work = Promise.resolve(0).then((unused: int32): void => {
+			// Requests ready together share it; a later one measures any layout written after it.
+			if (this.pending === entry) { this.pending = null; }
+			if (this.current(controller, source)) { refreshCollisionGeometry(this.manager); }
 		});
 		this.pending = entry;
 		return entry.work;
