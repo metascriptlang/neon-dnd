@@ -1,15 +1,12 @@
 #!/bin/sh
-# neon-dnd gate: every module that holds tests, native, then --target=js.
+# neon-dnd gate: one entry imports every module that holds tests, so each test is built and run once per target
+# (a run per file rebuilt and reran every test its imports hold). .jms modules are JS-only.
 MSC=${MSC:-msc}
 cd "$(dirname "$0")/.."
-files=$(grep -rl '^test "' src | sort)
+entry() { grep -rl '^test "' src | grep -E "$1" | sort | sed 's|^|import "../|; s|$|";|'; }
+entry '\.ms$' > tests/allNative.ms
+entry '\.j?ms$' > tests/allJs.ms
 fail=0
-for f in $files; do
-	echo "== native $f"
-	"$MSC" test "$f" || fail=1
-done
-for f in $files; do
-	echo "== js $f"
-	"$MSC" test --target=js "$f" || fail=1
-done
+"$MSC" test tests/allNative.ms || fail=1
+"$MSC" test --target=js tests/allJs.ms || fail=1
 exit $fail

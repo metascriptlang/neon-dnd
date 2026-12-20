@@ -1,3 +1,5 @@
 .DS_Store
 out/
 *.o
+tests/allNative.ms
+tests/allJs.ms
