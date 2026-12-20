@@ -117,11 +117,8 @@ class EffectSlot {
 	}
 }
 
-// Preact effects that share one Neon root, so a group costs one owner however
-// many effects it holds. Each function tracks what it reads, runs at once and
-// flushes before the next is created, runs again after each change, and its
-// returned cleanup runs before the next run and on dispose, including a
-// dispose from inside its own run.
+// Preact effects under one Neon root: each tracks what it reads, runs at once,
+// and its cleanup runs before its next run and on dispose, even from inside it.
 function effectGroup(list: Effect[]): CleanupFunction {
 	const slots: EffectSlot[] = [];
 	let disposed = false;
