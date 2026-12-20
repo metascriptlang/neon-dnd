@@ -65,7 +65,7 @@ export {
 	keyboardSensor,
 } from "./view/keyboardSensor";
 export { KeyboardInput, isKeyboardKey } from "./view/keys";
-export { Draggable } from "./entities/draggable";
+export { Draggable, SortableIndices } from "./entities/draggable";
 export { Accept, Droppable, acceptTypes } from "./entities/droppable";
 export { DragDropManager } from "./manager/manager";
 export { StatusSnapshot } from "./manager/status";
