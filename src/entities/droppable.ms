@@ -11,6 +11,7 @@ export type Accept = (draggable: Draggable) => boolean;
 
 export interface DroppableInput {
 	id: string;
+	data?: unknown;
 	disabled?: boolean;
 	register?: boolean;
 	effects?: () => Effect[];
@@ -41,6 +42,7 @@ export class Droppable extends Entity {
 		super(
 			{
 				id: input.id,
+				data: input.data,
 				disabled: input.disabled,
 				register: input.register,
 				effects: input.effects,

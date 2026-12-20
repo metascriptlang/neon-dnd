@@ -7,6 +7,7 @@ export type Type = string;
 
 export interface EntityInput {
 	id: string;
+	data?: unknown;
 	disabled?: boolean;
 	register?: boolean;
 	effects?: () => Effect[];
@@ -35,6 +36,7 @@ export class Entity {
 	private managerCell: Reactive<DragDropManager | null>;
 	private idCell: Reactive<string>;
 	private disabledCell: Reactive<boolean>;
+	private dataCell: Reactive<unknown>;
 	private inputEffects: (() => Effect[]) | null;
 	private previousId: string;
 
@@ -42,6 +44,7 @@ export class Entity {
 		this.managerCell = new Reactive<DragDropManager | null>(manager);
 		this.idCell = new Reactive<string>(input.id);
 		this.disabledCell = new Reactive<boolean>(input.disabled ?? false);
+		this.dataCell = new Reactive<unknown>(input.data);
 		this.inputEffects = input.effects ?? null;
 		this.previousId = input.id;
 		if (manager !== null && (input.register ?? true)) {
@@ -79,6 +82,14 @@ export class Entity {
 
 	commitId(id: string): void {
 		this.idCell.value = id;
+	}
+
+	get data(): unknown {
+		return this.dataCell.value;
+	}
+
+	set data(value: unknown) {
+		this.dataCell.value = value;
 	}
 
 	get disabled(): boolean {
